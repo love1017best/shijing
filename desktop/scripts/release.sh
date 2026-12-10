@@ -67,7 +67,11 @@ sync_main() {
 
 # 升版本、测试、提交都在临时 worktree（detached）里做，工作区里别人没提交的改动完全碰不到
 WT=""
-cleanup() { [[ -n "$WT" ]] && git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true; }
+INSTALL_OUT=""
+cleanup() {
+	[[ -n "$WT" ]] && git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true
+	[[ -n "$INSTALL_OUT" ]] && command rm -f "$INSTALL_OUT" || true
+}
 trap cleanup EXIT
 VERSION=""
 for attempt in 1 2 3; do
@@ -164,8 +168,25 @@ gh release create "v$VERSION" "$UNI" "$ARM" --verify-tag --title "拾景 v$VERSI
 printf '上传发布包：%.1f 秒\n' $((EPOCHREALTIME - t0))
 
 # 装到本机（和连着的手机）：用的就是刚发布的包 / 同一个 tag
-# 复用主工作区的 iOS 编译缓存，日志写到临时目录，避免随 worktree 清理丢失
+# 复用主工作区的 iOS 编译缓存，日志写到临时目录，避免随 worktree 清理丢失。
+# 移动端发版（传入 --ios）时顺便刷新 7 天免费签名：若 Xcode 登录失效且旧签名未过期，
+# install-ios-device.sh 会自动回退旧签名继续装机，并由下方输出醒目提醒 + 系统通知。
 t0=$EPOCHREALTIME
-SHIJING_DERIVED_DIR="$ROOT/ios/build" SHIJING_LOG_DIR="${TMPDIR:-/tmp}" scripts/install-local.sh --no-build
+INSTALL_ENV=(SHIJING_DERIVED_DIR="$ROOT/ios/build" SHIJING_LOG_DIR="${TMPDIR:-/tmp}")
+if [[ -n "$IOS" && -z "${SHIJING_RENEW_BEFORE_HOURS+x}" ]]; then
+	INSTALL_ENV+=(SHIJING_RENEW_BEFORE_HOURS=168)
+fi
+INSTALL_OUT=$(mktemp -t shijing-install-out)
+env "${INSTALL_ENV[@]}" scripts/install-local.sh --no-build | tee "$INSTALL_OUT"
+if grep -qE "自动刷新签名失败|iOS：构建失败" "$INSTALL_OUT" 2>/dev/null; then
+	IOS_LOG="${TMPDIR:-/tmp}/install-device.log"
+	if grep -qE "Xcode 未登录 Apple 账号|No Accounts|session has expired|Please log in|Unable to log in|Authentication failed" "$INSTALL_OUT" "$IOS_LOG" 2>/dev/null; then
+		echo "⚠️  提醒：本次 iOS 免费签名未能刷新（Xcode 的 Apple 账号登录已失效），请打开 Xcode → Settings → Accounts 重新登录后再执行 desktop/scripts/renew-ios.sh。"
+		osascript -e 'display notification "Xcode 的 Apple 账号登录已失效，请打开 Xcode → Settings → Accounts 重新登录。" with title "拾景发布提醒" subtitle "iOS 签名未能刷新"' >/dev/null 2>&1 || true
+	elif grep -q "自动刷新签名失败" "$INSTALL_OUT" 2>/dev/null; then
+		echo "⚠️  提醒：本次 iOS 免费签名自动刷新失败，已回退使用现有描述文件，详见 $IOS_LOG。"
+		osascript -e 'display notification "本次 iOS 签名自动刷新失败，已回退现有签名，详情请查看终端日志。" with title "拾景发布提醒" subtitle "iOS 签名未能刷新"' >/dev/null 2>&1 || true
+	fi
+fi
 printf '装到本机和手机：%.1f 秒\n' $((EPOCHREALTIME - t0))
 printf '发布总耗时：%.1f 秒\n' $((EPOCHREALTIME - TOTAL))
