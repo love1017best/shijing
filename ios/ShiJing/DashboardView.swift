@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 概览页的布局模式：根据内容区可用宽高自动分流，避免普通 iPhone 横屏这类「宽但极矮」的屏幕
-/// 套用顶部固定 230pt 大横幅导致下方列表被压扁无法操作。
+/// 概览页的布局模式：根据内容区可用宽高自动分流，避免普通 iPhone 横屏和 Duo 外屏横屏这类「宽但较矮」的屏幕
+/// 套用顶部固定 230pt 大横幅或单栏长图导致下方内容难操作。
 enum DashboardLayoutMode: Equatable {
     /// 窄屏或竖屏：单栏列表，横幅随列表滚动
     case stacked
-    /// 矮宽屏（普通 iPhone 横屏）：左右双栏独立滚动，紧凑横幅置于左栏顶部，右栏直接展示当前壁纸网格
+    /// 矮宽屏（普通 iPhone 横屏、iPhone Duo 外屏横屏）：左右双栏独立滚动，紧凑横幅置于左栏顶部，右栏直接展示当前壁纸网格
     case compactWide
     /// 高宽屏（iPad、iPhone Duo 内屏横屏）：顶部固定宽横幅 + 下方左右双栏
     case wide
@@ -14,7 +14,9 @@ enum DashboardLayoutMode: Equatable {
         if size.width >= 680 && (size.height == 0 || size.height >= 500) {
             return .wide
         }
-        if size.width >= 600 && size.height > 0 && size.height < 500 {
+        // 门槛取 540：Duo 外屏横屏扣掉右侧 84pt 系统标签栏后内容区宽约 585–594pt、高约 380–400pt，
+        // 普通 iPhone 横屏宽 667–832pt、高 290–350pt；竖屏手机及 Duo 外屏竖屏宽均 ≤ 440pt，不会误命中。
+        if size.width >= 540 && size.height > 0 && size.height < 500 {
             return .compactWide
         }
         return .stacked
@@ -171,12 +173,12 @@ struct DashboardView: View {
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
     }
 
-    /// 矮宽屏（普通 iPhone 横屏，扣除导航栏与标签栏后高度约 290–340pt）：
+    /// 矮宽屏（普通 iPhone 横屏、iPhone Duo 外屏横屏，扣除导航栏与标签栏后高度约 290–400pt）：
     /// 横幅不再固定占满顶部，改用紧凑高度放入左栏顶部随列表滚动（下方依次排提醒、配置方案和状态），
-    /// 右栏直接展示当前壁纸网格与上一轮对比，两栏独立滚动并各自避让左右安全区（灵动岛）。
+    /// 右栏直接展示当前壁纸网格与上一轮对比，两栏独立滚动并各自避让左右安全区（灵动岛或 Duo 侧边标签栏）。
     private func compactWideLayout(_ s: RemoteSession.DashboardSlice) -> some View {
         let gap = Self.compactWideGap
-        let leftWidth = min(max(300, width * 0.46), 400)
+        let leftWidth = min(max(296, width * 0.46), 400)
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
                 List {
