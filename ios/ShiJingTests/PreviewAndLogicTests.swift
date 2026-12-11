@@ -110,4 +110,163 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(p4k.summary(presets: presets), "3 个图库 · 300 张 · 4K")
         XCTAssertEqual(pCustom.summary(presets: presets), "1 个图库 · 100 张 · 2000×1200")
     }
+
+    func testWallPreviewLayoutStandardPhoneVsDuo() {
+        let noTopRight = WallPreview.TopRightOcclusion()
+
+        // 1. 普通 iPhone 横屏（灵动岛在左侧，如 iPhone 18 Pro 向左横屏 874×402）
+        //    按钮列应固定在右侧且贴边 24pt，垂直居中，不被左侧灵动岛拉过去
+        let phoneLandscapeLeft = WallPreviewLayout(
+            size: CGSize(width: 874, height: 402),
+            safeInsets: UIEdgeInsets(top: 0, left: 62, bottom: 20, right: 62),
+            orientation: .landscapeRight,
+            cameraFrame: CGRect(x: 0, y: 2, width: 54, height: 402),
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(phoneLandscapeLeft.sideColumn)
+        XCTAssertTrue(phoneLandscapeLeft.isStandardPhoneLandscape)
+        XCTAssertTrue(phoneLandscapeLeft.columnOnRight)
+        XCTAssertTrue(phoneLandscapeLeft.sideColumnCentered)
+        XCTAssertFalse(phoneLandscapeLeft.tightColumn)
+        XCTAssertEqual(phoneLandscapeLeft.sideColumnEdgePadding, 24)
+        XCTAssertEqual(phoneLandscapeLeft.filmStripSideInset, 84)
+
+        // 2. 普通 iPhone 横屏（灵动岛在右侧，如 iPhone 18 Pro 向右横屏 874×402）
+        //    按钮列仍在右侧，但避开整个右侧灵动岛区域（occlusion 54 + 12 = 66，safe 62 + 4 = 66）
+        let phoneLandscapeRight = WallPreviewLayout(
+            size: CGSize(width: 874, height: 402),
+            safeInsets: UIEdgeInsets(top: 0, left: 62, bottom: 20, right: 62),
+            orientation: .landscapeLeft,
+            cameraFrame: CGRect(x: 820, y: 2, width: 54, height: 402),
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(phoneLandscapeRight.isStandardPhoneLandscape)
+        XCTAssertTrue(phoneLandscapeRight.columnOnRight)
+        XCTAssertEqual(phoneLandscapeRight.sideColumnEdgePadding, 66)
+        XCTAssertEqual(phoneLandscapeRight.filmStripSideInset, 126)
+
+        // 3. 普通 iPhone 横屏（iOS 27.1 以前无 occlusion 数据，靠 orientation 区分左右）
+        let legacyLeftIsland = WallPreviewLayout(
+            size: CGSize(width: 852, height: 393),
+            safeInsets: UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59),
+            orientation: .landscapeRight,
+            cameraFrame: .zero,
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(legacyLeftIsland.isStandardPhoneLandscape)
+        XCTAssertTrue(legacyLeftIsland.columnOnRight)
+        XCTAssertEqual(legacyLeftIsland.sideColumnEdgePadding, 24)
+
+        let legacyRightIsland = WallPreviewLayout(
+            size: CGSize(width: 852, height: 393),
+            safeInsets: UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59),
+            orientation: .landscapeLeft,
+            cameraFrame: .zero,
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(legacyRightIsland.columnOnRight)
+        XCTAssertEqual(legacyRightIsland.sideColumnEdgePadding, 63)
+
+        // 4. iPhone SE 横屏（667×375，无灵动岛且高度 < 380 用小一号按钮）
+        let seLandscape = WallPreviewLayout(
+            size: CGSize(width: 667, height: 375),
+            safeInsets: .zero,
+            orientation: .landscapeLeft,
+            cameraFrame: .zero,
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(seLandscape.isStandardPhoneLandscape)
+        XCTAssertTrue(seLandscape.tightColumn)
+        XCTAssertTrue(seLandscape.columnOnRight)
+        XCTAssertEqual(seLandscape.sideColumnEdgePadding, 24)
+        XCTAssertEqual(seLandscape.filmStripSideInset, 78)
+
+        // 5. 普通 iPhone 竖屏（402×874）：底部一排，非侧列
+        let phonePortrait = WallPreviewLayout(
+            size: CGSize(width: 402, height: 874),
+            safeInsets: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0),
+            orientation: .portrait,
+            cameraFrame: .zero,
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertFalse(phonePortrait.sideColumn)
+        XCTAssertFalse(phonePortrait.wide)
+        XCTAssertEqual(phonePortrait.filmStripSideInset, 0)
+
+        // 6. iPhone Duo 外屏横放：摄像头在左上角时列跟到左侧（贴顶、离边 24pt）；在右下角时列在右侧
+        let duoOuterLeftCam = WallPreviewLayout(
+            size: CGSize(width: 678, height: 457),
+            safeInsets: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84),
+            orientation: .landscapeRight,
+            cameraFrame: CGRect(x: 20, y: 20, width: 37, height: 37),
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(duoOuterLeftCam.sideColumn)
+        XCTAssertFalse(duoOuterLeftCam.isStandardPhoneLandscape)
+        XCTAssertFalse(duoOuterLeftCam.columnOnRight)
+        XCTAssertFalse(duoOuterLeftCam.sideColumnCentered)
+        XCTAssertEqual(duoOuterLeftCam.sideColumnEdgePadding, 24)
+        XCTAssertEqual(duoOuterLeftCam.filmStripSideInset, 84)
+
+        let duoOuterRightCam = WallPreviewLayout(
+            size: CGSize(width: 678, height: 466),
+            safeInsets: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84),
+            orientation: .landscapeLeft,
+            cameraFrame: CGRect(x: 620, y: 410, width: 37, height: 37),
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertFalse(duoOuterRightCam.isStandardPhoneLandscape)
+        XCTAssertTrue(duoOuterRightCam.columnOnRight)
+        XCTAssertFalse(duoOuterRightCam.sideColumnCentered)
+        XCTAssertEqual(duoOuterRightCam.sideColumnEdgePadding, 24)
+
+        // 7. iPhone Duo 外屏竖放（457×678）：右侧居中、离边 24pt
+        let duoOuterPortrait = WallPreviewLayout(
+            size: CGSize(width: 457, height: 678),
+            safeInsets: UIEdgeInsets(top: 30, left: 0, bottom: 21, right: 84),
+            orientation: .portrait,
+            cameraFrame: CGRect(x: 400, y: 20, width: 37, height: 37),
+            topRightOcclusion: WallPreview.TopRightOcclusion(bottom: 174, topWidth: 84)
+        )
+        XCTAssertTrue(duoOuterPortrait.sideColumn)
+        XCTAssertFalse(duoOuterPortrait.isStandardPhoneLandscape)
+        XCTAssertTrue(duoOuterPortrait.columnOnRight)
+        XCTAssertTrue(duoOuterPortrait.sideColumnCentered)
+        XCTAssertEqual(duoOuterPortrait.sideColumnEdgePadding, 24)
+
+        // 8. iPhone Duo 内屏横放（951×669）：右侧贴状态栏下方、不居中
+        let duoInnerLandscape = WallPreviewLayout(
+            size: CGSize(width: 951, height: 669),
+            safeInsets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+            orientation: .landscapeLeft,
+            cameraFrame: CGRect(x: 867, y: 0, width: 84, height: 124.5),
+            topRightOcclusion: WallPreview.TopRightOcclusion(bottom: 124.5, topWidth: 84)
+        )
+        XCTAssertTrue(duoInnerLandscape.sideColumn)
+        XCTAssertFalse(duoInnerLandscape.isStandardPhoneLandscape)
+        XCTAssertTrue(duoInnerLandscape.columnOnRight)
+        XCTAssertFalse(duoInnerLandscape.sideColumnCentered)
+        XCTAssertEqual(duoInnerLandscape.sideColumnEdgePadding, 24)
+
+        // 9. iPhone Duo 内屏竖放（669×951）与 iPad（1194×834）：顶部一排
+        let duoInnerPortrait = WallPreviewLayout(
+            size: CGSize(width: 669, height: 951),
+            safeInsets: UIEdgeInsets(top: 82, left: 0, bottom: 34, right: 0),
+            orientation: .portrait,
+            cameraFrame: .zero,
+            topRightOcclusion: WallPreview.TopRightOcclusion(bottom: 82, topWidth: 111)
+        )
+        XCTAssertTrue(duoInnerPortrait.wide)
+        XCTAssertFalse(duoInnerPortrait.sideColumn)
+
+        let ipadLandscape = WallPreviewLayout(
+            size: CGSize(width: 1194, height: 834),
+            safeInsets: UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0),
+            orientation: .landscapeLeft,
+            cameraFrame: .zero,
+            topRightOcclusion: noTopRight
+        )
+        XCTAssertTrue(ipadLandscape.wide)
+        XCTAssertFalse(ipadLandscape.sideColumn)
+    }
 }

@@ -1,4 +1,97 @@
 import SwiftUI
+import UIKit
+
+/// 大图预览的侧列与顶栏版式计算（纯几何逻辑，便于按各机型尺寸与遮挡区做单元测试）。
+/// 将「普通直板 iPhone 横屏」与「iPhone Duo（外屏/内屏）」拆开处理：
+/// - 普通 iPhone 横屏：细长屏（高 < 500 且宽高比 ≥ 1.65）或侧边存在纵贯超过半屏高的灵动岛/刘海遮挡。
+///   按钮列固定放右侧并垂直居中；灵动岛在左侧时右侧贴边 24pt，灵动岛在右侧时避开整个灵动岛区域。
+/// - iPhone Duo：外屏竖放固定右侧（状态栏下居中）；外屏横放（角落圆孔摄像头）跟随摄像头所在侧并贴顶避开圆孔；
+///   内屏横放固定右侧紧贴右上角状态栏下方；内屏竖放与 iPad 放顶部一排。
+struct WallPreviewLayout: Equatable {
+    let size: CGSize
+    let safeInsets: UIEdgeInsets
+    let orientation: UIInterfaceOrientation
+    let cameraFrame: CGRect
+    let topRightOcclusion: WallPreview.TopRightOcclusion
+
+    /// 宽屏（Duo 内屏、iPad）：按钮照系统相册放到顶部一排。
+    var wide: Bool { size.width >= 640 }
+
+    /// 侧边一竖列（照系统相册）：Duo 内屏横放、外屏横放和竖放，以及普通 iPhone 横屏。
+    /// 宽度门槛取 420：真机 Duo 外屏量到 457×678、模拟器是 466×678，普通 iPhone 竖屏宽 375–440 且高均 ≥ 667，
+    /// 竖屏仅 402×874 / 440×956 高都 ≥ 700，420 两边都不卡。
+    var sideColumn: Bool { size.height < 700 && size.width >= 420 }
+
+    var isLandscape: Bool { size.width > size.height }
+
+    /// 普通直板 iPhone 横屏（与 Duo 区分开）：
+    /// 1. 屏幕细长：高 < 500 且 宽/高 ≥ 1.65（覆盖 SE 1.78 到 Pro Max 2.17；Duo 外屏横放 1.45–1.48、内屏 1.42 均不命中）；
+    /// 2. 或侧边遮挡区纵贯超过半屏高（iOS 27.1+ 普通 iPhone 横屏灵动岛/刘海整条侧边遮挡，而 Duo 只是角落圆孔/顶部状态栏）。
+    var isStandardPhoneLandscape: Bool {
+        guard sideColumn, isLandscape, size.height > 0 else { return false }
+        let elongatedPhone = size.height < 500 && (size.width / size.height) >= 1.65
+        let fullSideOcclusion = cameraFrame != .zero
+            && cameraFrame.width < size.width / 2
+            && cameraFrame.height >= size.height * 0.5
+        return elongatedPhone || fullSideOcclusion
+    }
+
+    /// 按钮列放右边还是左边（只在一竖列版式用得上）：
+    /// - 竖放固定在右边（Duo 外屏竖放时摄像头与状态栏在右上）；
+    /// - 普通 iPhone 横屏固定在右边（不随灵动岛跑到左侧，且右侧有灵动岛时由 `sideColumnEdgePadding` 避开）；
+    /// - Duo 横放随角落前置摄像头所在侧调整（外屏两向分别位于左上、右下；内屏在右）。
+    var columnOnRight: Bool {
+        if size == .zero || !isLandscape { return true }
+        if isStandardPhoneLandscape { return true }
+        guard cameraFrame != .zero, cameraFrame.width < size.width / 2 else { return true }
+        return cameraFrame.midX > size.width / 2
+    }
+
+    /// 侧列离所在屏幕边缘的水平内边距：
+    /// - Duo 保持 24pt（和状态栏/角落摄像头对齐在同一条竖轴上）；
+    /// - 普通 iPhone 横屏按钮固定在右侧：灵动岛在右侧时避开整个灵动岛与安全区，灵动岛在左侧或无灵动岛时贴边 24pt。
+    var sideColumnEdgePadding: CGFloat {
+        guard isStandardPhoneLandscape else { return 24 }
+        // iOS 27.1+ 有遮挡区数据时直接按遮挡区所在侧判断
+        if cameraFrame != .zero, cameraFrame.width < size.width / 2 {
+            if cameraFrame.midX > size.width / 2 {
+                let occlusionWidth = max(0, size.width - cameraFrame.minX)
+                return max(24, occlusionWidth + 12, safeInsets.right + 4)
+            }
+            return 24
+        }
+        // iOS 27.1 以前或无遮挡区数据：
+        // UIInterfaceOrientation.landscapeRight 表示听筒/灵动岛在左侧，右侧无遮挡；
+        // .landscapeLeft 表示听筒/灵动岛在右侧，按右侧安全区避让。
+        switch orientation {
+        case .landscapeRight:
+            return 24
+        case .landscapeLeft:
+            return safeInsets.right > 0 ? max(24, safeInsets.right + 4) : 24
+        default:
+            return safeInsets.right > 0 ? max(24, safeInsets.right + 4) : 24
+        }
+    }
+
+    /// 侧列是否垂直居中：
+    /// - Duo 外屏竖放：在右上角竖排状态栏下方居中；
+    /// - 普通 iPhone 横屏：没有状态栏与角落摄像头，整屏垂直居中避免底部贴近圆角；
+    /// - Duo 横放（外屏/内屏）：按 Duo 系统相册贴顶排列。
+    var sideColumnCentered: Bool {
+        !isLandscape || isStandardPhoneLandscape
+    }
+
+    /// 侧列放不下常规尺寸时的小一号（如 iPhone SE 横放高 375）。
+    var tightColumn: Bool { sideColumn && size.height < 380 }
+
+    /// 胶片条及文件名卡在按钮列那一侧需要让开的宽度：边缘内边距 + 最宽胶囊 + 12pt 间距。
+    /// Duo 常规下为 24 + 48 + 12 = 84；普通 iPhone 向右横屏避开灵动岛时随边缘内边距同步增大。
+    var filmStripSideInset: CGFloat {
+        guard sideColumn else { return 0 }
+        let pillWidth: CGFloat = tightColumn ? 42 : 48
+        return sideColumnEdgePadding + pillWidth + 12
+    }
+}
 
 // MARK: - 顶栏、侧列与底栏
 
@@ -127,22 +220,24 @@ extension WallPreview {
     /// 整列从它的下沿（+8）开始；在下半部分（右下角）时不冲突，照常贴顶。
     /// 普通 iPhone 横放屏幕高 380 以下时才用小一号（圆钮 38、胶囊里 42、间距 6）。
     func sideButtons(_ w: Wallpaper) -> some View {
-        let tight = tightColumn
-        let landscape = layoutSize.width > layoutSize.height
+        let lay = layout
+        let tight = lay.tightColumn
+        let landscape = lay.isLandscape
+        let centered = lay.sideColumnCentered
         let button: CGFloat = tight ? 38 : 44
         let pill: CGFloat = tight ? 42 : 48
         let camNearTop = cameraFrame != .zero && cameraFrame.midY < layoutSize.height / 2
-        // 只有外屏 / 手机这种小屏才可能让摄像头压到这一列上（Duo 外屏横放时挖孔在角上，和列同一条竖线）。
+        // 只有 Duo 外屏横放才会让角落摄像头压到这一列上（普通 iPhone 横屏走独立的右侧避让逻辑）。
         // 摄像头压在列上才让开，而且只在列位于左侧时检查：Duo 外屏横放「圆角朝下」那一向摄像头在左上角，
         // 跟这一列同一条竖线（v0.3.166 用户反馈关闭按钮点不到就是这一向）；另一向摄像头在右下角，不冲突。
         // Duo 内屏横放不适用此分支：那块挖孔和右上角的状态栏是同一块，见下面的 tallScreen。
-        let camOnColumn = !columnOnRight && cameraFrame != .zero && cameraFrame.minX < 60
+        let camOnColumn = !lay.isStandardPhoneLandscape && !lay.columnOnRight && cameraFrame != .zero && cameraFrame.minX < 60
         // 内屏横放：系统相册保留右上角那块状态栏（时间、电量、信号竖着排），按钮列紧贴着它下面开始——
         // 那块就是前置摄像头的遮挡区（模拟器上量到 951 宽的屏上到 y 124.5），系统相册第一颗按钮顶边
-        // 也是 124。外屏、手机横放：状态栏不显示，贴顶 28，摄像头压在同一侧时往下让开。
+        // 也是 124。Duo 外屏横放：状态栏不显示，贴顶 28，摄像头压在同一侧时往下让开。
         let tallScreen = layoutSize.height >= 640
         let camOnColumnSide = cameraFrame != .zero
-            && (columnOnRight ? cameraFrame.midX > layoutSize.width / 2 : cameraFrame.midX < layoutSize.width / 2)
+            && (lay.columnOnRight ? cameraFrame.midX > layoutSize.width / 2 : cameraFrame.midX < layoutSize.width / 2)
         // 竖放：状态栏竖着排在右上角，整列放在它下面那段里居中。量不到遮挡区（iOS 27.1 以前）时按
         // 外屏竖放状态栏的高度留（模拟器量到 174）。以前整屏居中，列一高（有撤销按钮）或者灵动岛里有实时活动，
         // 关闭按钮就落到电量图标下面、点不到（v0.4.18 用户反馈）。
@@ -152,11 +247,14 @@ extension WallPreview {
                 ? (camNearTop && camOnColumnSide ? cameraFrame.maxY : max(windowSafe.top + button, 28))
                 : (camNearTop && camOnColumn ? max(cameraFrame.maxY + 8, 28) : max(windowSafe.top + 8, 28)))
             : max(statusBottom + 12, windowSafe.top + 8, 28)
-        // 竖放：状态栏下面那段里，上下两个 Spacer 夹住、垂直居中；横放：上面不留、下面用 Spacer 撑开，贴顶。
+        let outerTop: CGFloat = !landscape ? topInset : (lay.isStandardPhoneLandscape ? 12 : 0)
+        let outerBottom: CGFloat = !landscape ? max(24, windowSafe.bottom + 12) : (lay.isStandardPhoneLandscape ? 12 : 0)
+        // 居中模式（Duo 外屏竖放、普通 iPhone 横屏）：上下两个 Spacer 夹住、垂直居中；
+        // 贴顶模式（Duo 外屏横放、Duo 内屏横放）：上面不留 Spacer、下面用 Spacer 撑开，贴顶对齐摄像头/状态栏。
         // 不用 `.frame(maxHeight: .infinity, alignment: .top)`：overlay 里给的高度提案不一定是整屏，
         // 横向那一版对齐偶尔没生效、整列被顶到中间偏下（v0.3.168 内屏横放踩过）。
         return VStack(spacing: 0) {
-            if !landscape { Spacer(minLength: 0) }
+            if centered { Spacer(minLength: 0) }
             VStack(spacing: tight ? 6 : 8) {
                 if let undo = session.undoName { undoButton(undo, size: button) }
                 circleButton("xmark", label: "关闭", size: button) { dismiss() }
@@ -167,18 +265,15 @@ extension WallPreview {
                         .deleteOriginalDialog(session: session, wall: $confirmDelete)
                 }
             }
-            .padding(.top, landscape ? topInset : 0)
+            .padding(.top, centered ? 0 : topInset)
             Spacer(minLength: 0)
         }
-        // 竖放时上面让开状态栏（topInset），底部让开小横条；用 padding，别用 Color.clear 占位：
-        // 它横向会撑满，整列就跑到屏幕中间了
-        .padding(.top, landscape ? 0 : topInset)
-        .padding(.bottom, landscape ? 0 : max(24, windowSafe.bottom + 12))
+        // 用 padding 留上下空间，别用 Color.clear 占位：它横向会撑满，整列就跑到屏幕中间了
+        .padding(.top, outerTop)
+        .padding(.bottom, outerBottom)
         .frame(maxHeight: .infinity)
-        // 离屏幕边 24：和状态栏同一条竖线（对着系统相册量的：外屏竖放 457 宽时按钮中心 408.5、
-        // 时间也在这条线上；内屏横放 951 宽时按钮中心 903）。列里最宽的是胶囊 48，所以 951−24−24=903。
-        // 以前给 20 整列偏右、给 26/32 又偏左 2~6pt
-        .padding(columnOnRight ? .trailing : .leading, 24)
+        // Duo 离屏幕边 24（与状态栏/角落摄像头同轴）；普通 iPhone 横屏放右侧并在灵动岛位于右侧时避开灵动岛
+        .padding(lay.columnOnRight ? .trailing : .leading, lay.sideColumnEdgePadding)
     }
 
     /// 圆形的玻璃按钮（关闭、撤销、分享）。
@@ -221,7 +316,9 @@ extension WallPreview {
     }
 
     func bottomBar(_ w: Wallpaper) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let lay = layout
+        let sideClear = lay.sideColumn ? max(0, lay.filmStripSideInset - 20) : 0
+        return VStack(alignment: .leading, spacing: 10) {
             // 把手：上滑 / 点它显示、收起文件名（VoiceOver 用户没法靠滑动）
             Button {
                 withAnimation(.spring(duration: 0.35)) { showsInfo.toggle() }
@@ -234,10 +331,10 @@ extension WallPreview {
             .accessibilityLabel(showsInfo ? "收起文件名" : "显示文件名")
 
             // 缩略图条撑满整行，当前那张对齐屏幕正中（内屏侧边的传感器区会让这条变窄，不能用它自己的正中）；
-            // 宽屏横放时右边让开按钮那一列（直接缩窄这条，加 padding 挡不住滚动内容画到屏幕边上），
+            // 侧边有一列按钮时让开按钮列（直接缩窄这条，加 padding 挡不住滚动内容画到屏幕边上），
             // 条按自己的正中（照系统相册）
-            FilmStrip(session: session, current: current, screenMidX: sideColumn ? nil : screenMidX,
-                      inset: sideColumn ? 84 : 0, insetOnRight: columnOnRight) { go(to: $0) }
+            FilmStrip(session: session, current: current, screenMidX: lay.sideColumn ? nil : screenMidX,
+                      inset: lay.filmStripSideInset, insetOnRight: lay.columnOnRight) { go(to: $0) }
                 .padding(.horizontal, -20)
 
             if showsInfo {
@@ -249,15 +346,17 @@ extension WallPreview {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassBackground(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(lay.columnOnRight ? .trailing : .leading, sideClear)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if session.isRunning {
                 Label("正在更换壁纸，等更换完成后再整理", systemImage: "hourglass")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .padding(lay.columnOnRight ? .trailing : .leading, sideClear)
             }
 
-            if !wide && !sideColumn { actionRow(w) } // 宽屏的按钮在顶栏，右边一列时在右列里
+            if !lay.wide && !lay.sideColumn { actionRow(w) } // 宽屏的按钮在顶栏，侧边一列时在侧列里
         }
         .padding(.horizontal, 20).padding(.top, 14)
         .frame(maxWidth: .infinity, alignment: .leading)

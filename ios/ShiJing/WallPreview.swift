@@ -50,6 +50,8 @@ struct WallPreview: View {
     /// `onGeometryChange` 里读窗口 insets，转屏时读到的是转屏前那一份（SwiftUI 先布局、
     /// UIKit 后更新窗口 insets），横屏会一直用竖屏的 82pt（踩过）。
     @State var windowSafe = UIEdgeInsets.zero
+    /// 窗口当前界面方向：在 iOS 27.1 以前无 `reservedRegions` 时，用于分辨普通 iPhone 横屏灵动岛在左还是在右。
+    @State var windowOrientation: UIInterfaceOrientation = .unknown
     @State var bottomBarTop: CGFloat?
     @State var jumping = false
     /// 打开输编号提示框那一刻的版式尺寸（见 layoutSize）
@@ -91,36 +93,31 @@ struct WallPreview: View {
         return windowSize == .zero ? screenSize : windowSize
     }
 
+    /// 当前窗口与遮挡区对应的版式决策（区分普通直板 iPhone 横屏与 Duo 内/外屏）。
+    var layout: WallPreviewLayout {
+        WallPreviewLayout(
+            size: layoutSize,
+            safeInsets: windowSafe,
+            orientation: windowOrientation,
+            cameraFrame: cameraFrame,
+            topRightOcclusion: topRightOcclusion
+        )
+    }
+
     /// 宽屏（Duo 内屏、iPad）：按钮照系统相册放到顶部一排。普通 iPhone（402 宽）放不下
     /// 一排按钮加编号，还是底部一排。
-    var wide: Bool { layoutSize.width >= 640 }
+    var wide: Bool { layout.wide }
 
-    /// 按钮列放右边还是左边（只有右边一竖列那几种版式才用得上）。
-    /// 竖放固定在右边：Duo 外屏竖放时摄像头在右上角，时间和 Wi‑Fi 也竖着排在右上；
-    /// 横放时位置随前置摄像头所在侧调整（Duo 外屏横放两个方向，摄像头分别位于左上、右下）。
-    /// **算出来，不要存**：以前存成 `columnOnRight`、只在遮挡区变化时重算，横放转到竖放而遮挡区
-    /// 报的还是同一块时，列会一直停在左边（v0.4.2 用户反馈外屏竖放偶尔跑到左边）。
-    /// 遮挡区比半屏还宽（量错了）也不采信，保持在右边。
-    var columnOnRight: Bool {
-        let s = layoutSize
-        if s == .zero || s.height >= s.width { return true }
-        guard cameraFrame != .zero, cameraFrame.width < s.width / 2 else { return true }
-        return cameraFrame.midX > s.width / 2
-    }
+    /// 按钮列放右边还是左边（只有一竖列那几种版式才用得上）。
+    /// 普通 iPhone 横屏固定在右侧（避免跑到左侧被灵动岛遮挡）；
+    /// Duo 竖放固定在右侧，横放随角落前置摄像头所在侧调整。
+    var columnOnRight: Bool { layout.columnOnRight }
 
-    /// 右边一竖列（照系统相册）：Duo 内屏横放、外屏横放和竖放都是这样（外屏系统报的是 regular 尺寸类，
-    /// 但系统相册在它上面照样用右侧一列）。只有高度够的宽屏才用顶部一排（iPad、Duo 内屏竖放），
-    /// 所以按高度分：约 700 以下收成一列。按屏幕形状判断，不按机型。
-    /// 宽度门槛取 420：真机 Duo 外屏量到 457×678、模拟器是 466×678，普通 iPhone 竖屏只有 402 宽
-    /// 且高都 ≥ 700，420 两边都不卡（v0.3.165 踩过：先前写 460，真机差 3pt 落空，外屏还是底部一排）。
-    var sideColumn: Bool {
-        layoutSize.height < 700 && layoutSize.width >= 420
-    }
+    /// 侧边一竖列：Duo 内屏横放、外屏横放和竖放，以及普通 iPhone 横放。
+    var sideColumn: Bool { layout.sideColumn }
 
-    /// 侧列放不下常规尺寸时的小一号。门槛按「整列（含撤销）放不放得下」算：常规尺寸整列约 44×4 + 48 + 8×4 ≈ 316，
-    /// 加上离边距的一点留白，屏幕高 380 以下的才需要缩（iPhone SE 横放 375）；Duo 外屏横放 466、
-    /// iPhone 15 Pro 横放 402 都用常规寸（v0.3.166：以前按 520 分，Duo 外屏横放被当成小屏，按钮 38 比系统相册小一号）。
-    var tightColumn: Bool { sideColumn && layoutSize.height < 380 }
+    /// 侧列放不下常规尺寸时的小一号（如 iPhone SE 横放高 375）。
+    var tightColumn: Bool { layout.tightColumn }
 
     /// 横放、右边一竖列，屏幕小（Duo 外屏、普通手机横放）。这些形状下系统自己就不画状态栏，
     /// 我们也不显示。Duo 内屏横放例外（屏幕高 669）：系统相册在那里保留右上角那块状态栏
@@ -180,10 +177,11 @@ struct WallPreview: View {
         // 整页铺满：全屏页的内容区会被首页那条浮动标签栏挤窄 84pt（只有 382 宽），
         // 顶栏底栏跟着一起缩的话编号不在屏幕正中、按钮整排偏左
         .ignoresSafeArea()
-        // 窗口的安全区和大小（转屏后会自己重报，见 WindowMetrics）
-        .background(WindowMetrics { insets, size in
+        // 窗口的安全区、大小和方向（转屏后会自己重报，见 WindowMetrics）
+        .background(WindowMetrics { insets, size, orientation in
             if insets != windowSafe { windowSafe = insets }
             if size != windowSize { windowSize = size }
+            if orientation != windowOrientation { windowOrientation = orientation }
         }.allowsHitTesting(false))
         .overlay(alignment: .top) { NoticeBubble(text: session.notice).padding(.top, 60) }
         .presentationBackground(.clear)

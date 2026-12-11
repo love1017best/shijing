@@ -203,13 +203,21 @@ struct FilmStrip: View {
 /// （页面上当场量到的尺寸在弹提示框、弹键盘时会变一下，见 layoutSize）。
 /// 窗口布局（首次出现、转屏）时读一次、再 `async` 回主线程报出去——在布局过程中直接改 SwiftUI 的状态会报「during view update」。
 struct WindowMetrics: UIViewRepresentable {
-    let onChange: (UIEdgeInsets, CGSize) -> Void
+    let onChange: (UIEdgeInsets, CGSize, UIInterfaceOrientation) -> Void
+
+    init(onChange: @escaping (UIEdgeInsets, CGSize) -> Void) {
+        self.onChange = { insets, size, _ in onChange(insets, size) }
+    }
+
+    init(onChange: @escaping (UIEdgeInsets, CGSize, UIInterfaceOrientation) -> Void) {
+        self.onChange = onChange
+    }
 
     func makeUIView(context: Context) -> Probe { Probe() }
     func updateUIView(_ probe: Probe, context: Context) { probe.onChange = onChange }
 
     final class Probe: UIView {
-        var onChange: ((UIEdgeInsets, CGSize) -> Void)?
+        var onChange: ((UIEdgeInsets, CGSize, UIInterfaceOrientation) -> Void)?
         private var delayedWork: DispatchWorkItem?
         private var activeObserver: NSObjectProtocol?
 
@@ -260,7 +268,8 @@ struct WindowMetrics: UIViewRepresentable {
 
         private func send() {
             guard let window else { return }
-            onChange?(window.safeAreaInsets, window.bounds.size)
+            let orientation = window.windowScene?.interfaceOrientation ?? .unknown
+            onChange?(window.safeAreaInsets, window.bounds.size, orientation)
         }
     }
 }
