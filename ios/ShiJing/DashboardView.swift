@@ -1,11 +1,33 @@
 import SwiftUI
 
+/// 概览页的布局模式：根据内容区可用宽高自动分流，避免普通 iPhone 横屏这类「宽但极矮」的屏幕
+/// 套用顶部固定 230pt 大横幅导致下方列表被压扁无法操作。
+enum DashboardLayoutMode: Equatable {
+    /// 窄屏或竖屏：单栏列表，横幅随列表滚动
+    case stacked
+    /// 矮宽屏（普通 iPhone 横屏）：左右双栏独立滚动，紧凑横幅置于左栏顶部，右栏直接展示当前壁纸网格
+    case compactWide
+    /// 高宽屏（iPad、iPhone Duo 内屏横屏）：顶部固定宽横幅 + 下方左右双栏
+    case wide
+
+    static func resolve(size: CGSize) -> DashboardLayoutMode {
+        if size.width >= 680 && (size.height == 0 || size.height >= 500) {
+            return .wide
+        }
+        if size.width >= 600 && size.height > 0 && size.height < 500 {
+            return .compactWide
+        }
+        return .stacked
+    }
+}
+
 /// 一台 Mac 的遥控面板（「概览」标签）：当前状态、换一批 / 停止、当前壁纸、上次运行、状态摘要。设置和记录在另外两个标签里。
-/// 窄的时候一栏从上往下排；宽的时候（横屏、展开的大屏、iPad）分成左右两栏：左边操作，右边结果。
+/// 窄的时候一栏从上往下排；高宽屏（iPad、展开的 Duo 内屏横屏）顶部固定宽横幅 + 下方两栏；
+/// 矮宽屏（普通 iPhone 横屏）改用左右双栏独立滚动，紧凑横幅在左栏、壁纸网格在右栏。
 struct DashboardView: View {
     let session: RemoteSession
     let store: MacStore
-    @State private var width: CGFloat = 0
+    @State private var size: CGSize = .zero
     @State private var confirmDelete = false
     /// 宽屏两栏的列表要自己让开左右安全区
     @State private var safe = EdgeInsets()
@@ -21,12 +43,12 @@ struct DashboardView: View {
     @Environment(\.isTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
 
-    /// 内容区宽于这个值时分两栏（按实际宽度判断，不按机型写死）
-    private static let twoColumnWidth: CGFloat = 680
+    private var width: CGFloat { size.width }
+    private var layoutMode: DashboardLayoutMode { DashboardLayoutMode.resolve(size: size) }
 
     var body: some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0 != size { size = $0 } }
             .navigationTitle(session.mac.name)
             .iOSInlineTitle()
             .fullScreenCoverCompat(item: $previewing) { w in
@@ -70,9 +92,12 @@ struct DashboardView: View {
         if case .unpaired = session.connection {
             ConnectionFallback(session: session) { store.remove(session.macID) }
         } else if let dash = session.dashboardSlice {
-            if width >= Self.twoColumnWidth {
+            switch layoutMode {
+            case .wide:
                 wideLayout(dash)
-            } else {
+            case .compactWide:
+                compactWideLayout(dash)
+            case .stacked:
                 List {
                     connectionSection
                     Section {
@@ -146,7 +171,57 @@ struct DashboardView: View {
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
     }
 
+    /// 矮宽屏（普通 iPhone 横屏，扣除导航栏与标签栏后高度约 290–340pt）：
+    /// 横幅不再固定占满顶部，改用紧凑高度放入左栏顶部随列表滚动（下方依次排提醒、配置方案和状态），
+    /// 右栏直接展示当前壁纸网格与上一轮对比，两栏独立滚动并各自避让左右安全区（灵动岛）。
+    private func compactWideLayout(_ s: RemoteSession.DashboardSlice) -> some View {
+        let gap = Self.compactWideGap
+        let leftWidth = min(max(300, width * 0.46), 400)
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                List {
+                    connectionSection
+                    Section {
+                        heroCard(s, wide: false, compact: true)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                    signingSection
+                    pendingSection
+                    ProfilesSection(
+                        session: session,
+                        profiles: s.profiles,
+                        activeProfile: s.activeProfile,
+                        activeProfileModified: s.activeProfileModified,
+                        presets: s.minPresets,
+                        running: s.running
+                    )
+                    overviewSection(s)
+                }
+                .contentMargins(.top, 8, for: .scrollContent)
+                .contentMargins(.leading, gap + safe.leading, for: .scrollContent)
+                .contentMargins(.trailing, gap / 2, for: .scrollContent)
+                .frame(width: leftWidth + safe.leading)
+
+                List {
+                    wallsSection(rows: 3)
+                    lastRunSection(s.last)
+                }
+                .contentMargins(.top, 8, for: .scrollContent)
+                .contentMargins(.leading, gap / 2, for: .scrollContent)
+                .contentMargins(.trailing, gap + safe.trailing, for: .scrollContent)
+                .frame(maxWidth: .infinity)
+                .layoutPriority(1)
+            }
+            .scrollContentBackground(.hidden)
+            .ignoresSafeArea(.container, edges: .horizontal)
+        }
+        .background(Color.groupedBackground)
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
+    }
+
     private static let wideGap: CGFloat = 20
+    private static let compactWideGap: CGFloat = 16
 
     private func openRequested() {
         guard let name = session.openRequest else { return }
@@ -178,12 +253,13 @@ struct DashboardView: View {
     }
 
     /// 顶部的横幅卡：背景轮播状态隔离在 `HeroCardContainer` 内，每 10 秒换图时不重建整个概览页和网格。
-    private func heroCard(_ s: RemoteSession.DashboardSlice, wide: Bool) -> some View {
+    private func heroCard(_ s: RemoteSession.DashboardSlice, wide: Bool, compact: Bool = false) -> some View {
         let allowRotate = tabActive && scenePhase == .active && previewing == nil && slideshowStart == nil && !showAll && !s.running
         return HeroCardContainer(
             session: session,
             running: s.running,
             wide: wide,
+            compact: compact,
             allowRotate: allowRotate,
             onOpenSlideshow: { slideshowStart = $0 },
             wideIdleContent: { hero in
@@ -199,8 +275,8 @@ struct DashboardView: View {
                 }
             },
             stackedPanel: { hero in
-                heroPanel(s, wide: wide)
-                    .padding(wide ? 16 : 14)
+                heroPanel(s, wide: wide, compact: compact)
+                    .padding(wide ? 16 : (compact ? 12 : 14))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(HeroGlass(hero: hero, shape: RoundedRectangle(cornerRadius: 0)))
             }
@@ -223,15 +299,15 @@ struct DashboardView: View {
     }
 
     @ViewBuilder
-    private func heroPanel(_ s: RemoteSession.DashboardSlice, wide: Bool, button: Bool = true) -> some View {
-        let text = VStack(alignment: .leading, spacing: 4) {
-            Text(s.eyebrow).font(.subheadline).foregroundStyle(.secondary)
-            Text(s.title).font(.title2.bold()).lineLimit(2)
+    private func heroPanel(_ s: RemoteSession.DashboardSlice, wide: Bool, button: Bool = true, compact: Bool = false) -> some View {
+        let text = VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+            Text(s.eyebrow).font(compact ? .caption : .subheadline).foregroundStyle(.secondary)
+            Text(s.title).font(compact ? .title3.bold() : .title2.bold()).lineLimit(2)
             if !s.running, let note = runNote(s) {
-                Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                Text(note).font(compact ? .caption : .footnote).foregroundStyle(.secondary).lineLimit(2)
             }
         }
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
             if wide {
                 HStack(alignment: .center, spacing: 20) {
                     text.frame(maxWidth: .infinity, alignment: .leading)
@@ -243,7 +319,7 @@ struct DashboardView: View {
                 }
             } else {
                 text
-                if !s.running && button && session.connection == .live { runButton(s) }
+                if !s.running && button && session.connection == .live { runButton(s, compact: compact) }
             }
             if s.running {
                 HeroRunProgressView(session: session, wide: wide)
@@ -318,7 +394,7 @@ struct DashboardView: View {
         return nil
     }
 
-    private func runButton(_ s: RemoteSession.DashboardSlice) -> some View {
+    private func runButton(_ s: RemoteSession.DashboardSlice, compact: Bool = false) -> some View {
                 Button {
                     if s.willDelete {
                         confirmDelete = true
@@ -331,17 +407,17 @@ struct DashboardView: View {
                         // 列表行会把按钮里的图标染成强调色，和按钮底色一样就看不见了（文字因此看着偏右），显式用白色
                         Label("换一批壁纸", systemImage: "shuffle")
                             .labelStyle(.titleAndIcon)
-                            .font(.headline)
+                            .font(compact ? .subheadline.weight(.semibold) : .headline)
                             .foregroundStyle(.white)
                             .opacity(session.busy ? 0 : 1)
                         if session.busy { ProgressView() }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, compact ? 3 : 6)
                 }
                 .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 12))
-                .controlSize(.large)
+                .buttonBorderShape(.roundedRectangle(radius: compact ? 10 : 12))
+                .controlSize(compact ? .regular : .large)
                 .disabled(s.blocked != nil || session.busy || session.offline)
                 // 确认框挂在按钮本身上：regular 宽度（iPad、Duo）上它是 popover，会从按钮旁边弹出来，
                 // 挂在整页上会飘到屏幕中间（v0.3.170 用户反馈「离按钮很远」）。
@@ -489,6 +565,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
     let session: RemoteSession
     let running: Bool
     let wide: Bool
+    let compact: Bool
     let allowRotate: Bool
     let onOpenSlideshow: (Wallpaper) -> Void
     @ViewBuilder let wideIdleContent: (Wallpaper?) -> WideContent
@@ -508,7 +585,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
     var body: some View {
         let hero = shownHero
         let canSlide = hero != nil && !running
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: compact ? 16 : 20, style: .continuous)
         Group {
             if wide && !running {
                 wideIdleContent(hero)
@@ -522,7 +599,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
             } else {
                 VStack(spacing: 0) {
                     Color.clear
-                        .frame(height: wide ? 60 : (running ? 90 : 110))
+                        .frame(height: wide ? 60 : (compact ? (running ? 36 : 60) : (running ? 90 : 110)))
                         .contentShape(Rectangle())
                         .onTapGesture { if canSlide, let hero { onOpenSlideshow(hero) } }
                         .accessibilityAddTraits(canSlide ? .isButton : [])
@@ -531,7 +608,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
                 }
                 .background { heroBackground(hero, canSlide: canSlide) }
                 .overlay(alignment: .topTrailing) {
-                    if canSlide { heroSlideshowBadge.padding(12) }
+                    if canSlide { heroSlideshowBadge.padding(compact ? 10 : 12) }
                 }
                 .clipShape(shape)
             }

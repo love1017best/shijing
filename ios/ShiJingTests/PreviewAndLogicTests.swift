@@ -269,4 +269,23 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertTrue(ipadLandscape.wide)
         XCTAssertFalse(ipadLandscape.sideColumn)
     }
+
+    func testDashboardLayoutModeResolution() {
+        // 普通 iPhone 横屏（扣除左右安全区与导航/标签栏后宽 667–832、高 290–350）走矮宽双栏
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 750, height: 306)), .compactWide)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 832, height: 344)), .compactWide)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 667, height: 294)), .compactWide)
+
+        // 高宽屏（iPad、Duo 内屏横屏）保持顶部固定大横幅 + 下方两栏
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 867, height: 585)), .wide)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 744, height: 1000)), .wide)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 1133, height: 640)), .wide)
+
+        // 竖屏手机与 Duo 外屏横竖屏保持单栏列表
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 402, height: 700)), .stacked)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 373, height: 580)), .stacked)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 594, height: 392)), .stacked)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 669, height: 800)), .stacked)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: .zero), .stacked)
+    }
 }
