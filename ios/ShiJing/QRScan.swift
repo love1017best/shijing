@@ -116,6 +116,8 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.love1017best.shijing.qr.session")
     private var preview: AVCaptureVideoPreviewLayer?
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var fired = false
 
     override func viewDidLoad() {
@@ -142,6 +144,7 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
     }
 
     deinit {
+        rotationObservation?.invalidate()
         let s = session
         let q = sessionQueue
         q.async {
@@ -159,6 +162,14 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         preview?.frame = view.bounds
+        if let angle = rotationCoordinator?.videoRotationAngleForHorizonLevelPreview {
+            applyPreviewRotation(angle)
+        }
+    }
+
+    private func applyPreviewRotation(_ angle: CGFloat) {
+        guard let conn = preview?.connection, conn.isVideoRotationAngleSupported(angle) else { return }
+        conn.videoRotationAngle = angle
     }
 
     private func start() {
@@ -184,6 +195,17 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         view.layer.addSublayer(layer)
         preview = layer
 
+        // 跟随设备横竖屏同步取景旋转角度（覆盖普通 iPhone、iPad 与 iPhone Duo 全部方向）
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        rotationCoordinator = coordinator
+        applyPreviewRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, change in
+            guard let angle = change.newValue else { return }
+            DispatchQueue.main.async {
+                self?.applyPreviewRotation(angle)
+            }
+        }
+
         // startRunning 会等相机准备好，放在专用串行队列上启停，避免快开快关时与 stopRunning 竞态
         let s = session
         sessionQueue.async {
@@ -201,10 +223,11 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label)
+        let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
-            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
+            label.centerYAnchor.constraint(equalTo: guide.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 24),
+            label.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -24),
         ])
     }
 

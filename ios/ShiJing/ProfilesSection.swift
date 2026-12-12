@@ -51,22 +51,6 @@ struct ProfilesSection: View {
                     Text("当前设置相对方案「\(active)」有改动；点击该方案可恢复原设置，或在电脑端设置页更新。")
                 }
             }
-            .confirmationDialog(
-                "切换并换一批会删除不合格原图",
-                isPresented: Binding(get: { confirmRunProfile != nil }, set: { if !$0 { confirmRunProfile = nil } }),
-                titleVisibility: .visible,
-                presenting: confirmRunProfile
-            ) { p in
-                Button("只模拟筛选并换一批") {
-                    Task { await session.switchProfile(p, run: true, deleteOriginals: false) }
-                }
-                Button("删除不合格原图并换一批", role: .destructive) {
-                    Task { await session.switchProfile(p, run: true, deleteOriginals: true) }
-                }
-                Button("取消", role: .cancel) {}
-            } message: { p in
-                Text("方案「\(p.name)」开启了删除不合格原图（低于 \(p.minWidth)×\(p.minHeight) 或非横屏），删除不可撤销。")
-            }
         }
     }
 
@@ -123,6 +107,25 @@ struct ProfilesSection: View {
             .fixedSize(horizontal: true, vertical: false)
             .disabled(disabled)
             .accessibilityLabel("切换到「\(p.name)」并换一批")
+            .confirmationDialog(
+                "切换并换一批会删除不合格原图",
+                isPresented: Binding(
+                    get: { confirmRunProfile?.id == p.id },
+                    set: { if !$0, confirmRunProfile?.id == p.id { confirmRunProfile = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: confirmRunProfile?.id == p.id ? confirmRunProfile : nil
+            ) { target in
+                Button("只模拟筛选并换一批") {
+                    Task { await session.switchProfile(target, run: true, deleteOriginals: false) }
+                }
+                Button("删除不合格原图并换一批", role: .destructive) {
+                    Task { await session.switchProfile(target, run: true, deleteOriginals: true) }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { target in
+                Text("方案「\(target.name)」开启了删除不合格原图（低于 \(target.minWidth)×\(target.minHeight) 或非横屏），删除不可撤销。")
+            }
         }
     }
 }

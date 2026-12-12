@@ -15,6 +15,8 @@ struct PreviewPage: View {
     let size: CGSize
     /// 完整显示时上下要让开的距离（顶栏、底栏）；铺满时不让，图片铺到整屏
     var fitInsets: (top: CGFloat, bottom: CGFloat) = (0, 0)
+    /// 离线缩略图提示条距离底边的留白（常态浮在底栏上方，全屏避开底部横条）
+    var offlineHintBottom: CGFloat = 24
     var flipped = false
     var scale: CGFloat = 1
     var offset: CGSize = .zero
@@ -59,7 +61,7 @@ struct PreviewPage: View {
                     .font(.caption2)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .glassBackground(in: Capsule())
-                    .padding(.bottom, 12)
+                    .padding(.bottom, offlineHintBottom)
             }
         }
         .task(id: wall.name + (session.offline ? "|offline" : "|online") + "|\(retry)") {
@@ -118,9 +120,9 @@ struct FilmStrip: View {
     let current: String
     /// 屏幕正中的横坐标（全局坐标）
     let screenMidX: CGFloat?
-    /// 让开的宽度和方向（右边一列按钮时给那一列腾地方；列在哪侧由摄像头位置决定，见 columnOnRight）
-    let inset: CGFloat
-    let insetOnRight: Bool
+    /// 左右两端需要裁切让开的宽度（按钮列所在侧、普通 iPhone 横屏左灵动岛）
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
     let onSelect: (String) -> Void
     @State private var pos: String?
     /// 正在跟着大图滚动（不是手指拖的），这段时间里滚过的缩略图不算选中
@@ -135,13 +137,16 @@ struct FilmStrip: View {
         GeometryReader { geo in
             // 当前那张对齐屏幕正中（不是这条自己的正中：内屏侧边有传感器区，这条会让开一块）
             let f = geo.frame(in: .global)
-            let w = max(f.width - inset, 0)
-            let start = f.minX + (insetOnRight ? 0 : inset)
-            let mid = min(max(((screenMidX ?? f.midX) - start), Self.thumb.width / 2), max(w - Self.thumb.width / 2, Self.thumb.width / 2))
+            let w = max(f.width - leadingInset - trailingInset, 0)
+            let start = f.minX + leadingInset
+            let targetMidX = screenMidX ?? (start + w / 2)
+            let mid = min(max(targetMidX - start, Self.thumb.width / 2), max(w - Self.thumb.width / 2, Self.thumb.width / 2))
             strip(width: w, mid: mid)
                 .frame(width: w)
                 .clipped() // 水平 ScrollView 不自己裁掉越界的滚动内容，得手动裁到条的宽度
-                .frame(maxWidth: .infinity, alignment: insetOnRight ? .leading : .trailing)
+                .padding(.leading, leadingInset)
+                .padding(.trailing, trailingInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: Self.thumb.height + 8)
         .onAppear { pos = current }

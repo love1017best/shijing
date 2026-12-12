@@ -1,4 +1,130 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
+
+/// 幻灯片模式纯几何排版决策（区分普通 iPhone 横屏灵动岛、iPhone Duo 内/外屏与 iPad）。
+struct SlideshowLayout: Equatable {
+    let size: CGSize
+    let safeInsets: UIEdgeInsets
+    let orientation: UIInterfaceOrientation
+    let occlusion: SlideshowView.OcclusionInsets
+
+    var isLandscape: Bool { size.width > size.height }
+
+    /// 普通直板 iPhone 横屏：细长屏（高 < 500 且宽高比 ≥ 1.65）或存在侧边纵贯灵动岛/刘海遮挡。
+    var isStandardPhoneLandscape: Bool {
+        guard isLandscape, size.height > 0 else { return false }
+        let elongatedPhone = size.height < 500 && (size.width / size.height) >= 1.65
+        let fullSideOcclusion = occlusion.fullLeftWidth > 0 || occlusion.fullRightWidth > 0
+        return elongatedPhone || fullSideOcclusion
+    }
+
+    var bottomLeading: CGFloat {
+        if isStandardPhoneLandscape {
+            if occlusion.fullLeftWidth > 0 {
+                return max(20, occlusion.fullLeftWidth + 12, safeInsets.left + 8)
+            }
+            if occlusion.fullRightWidth > 0 {
+                return max(20, occlusion.bottomLeftWidth + 12)
+            }
+            switch orientation {
+            case .landscapeRight:
+                return max(20, safeInsets.left + 8)
+            case .landscapeLeft:
+                return 20
+            default:
+                return max(20, safeInsets.left + 12)
+            }
+        }
+        let safeSide: CGFloat = isLandscape ? 0 : safeInsets.left
+        return max(20, safeSide + 20, occlusion.bottomLeftWidth + 12)
+    }
+
+    var bottomTrailing: CGFloat {
+        if isStandardPhoneLandscape {
+            if occlusion.fullRightWidth > 0 {
+                return max(20, occlusion.fullRightWidth + 12, safeInsets.right + 8)
+            }
+            if occlusion.fullLeftWidth > 0 {
+                return max(20, occlusion.bottomRightWidth + 12)
+            }
+            switch orientation {
+            case .landscapeLeft:
+                return max(20, safeInsets.right + 8)
+            case .landscapeRight:
+                return 20
+            default:
+                return max(20, safeInsets.right + 12)
+            }
+        }
+        let safeSide: CGFloat = isLandscape ? 0 : safeInsets.right
+        return max(20, safeSide + 20, occlusion.bottomRightWidth + 12)
+    }
+
+    var bottomPadding: CGFloat {
+        max(16, safeInsets.bottom + (isLandscape ? 8 : 12))
+    }
+
+    var bottomAvailableWidth: CGFloat {
+        max(0, size.width - bottomLeading - bottomTrailing)
+    }
+
+    /// 宽屏与矮横屏（普通 iPhone 横屏、Duo 外屏横屏、iPad、Duo 内屏横屏）尽量将信息卡和控制条同排，
+    /// 避免底部双层堆叠挡住近半个矮屏画面。
+    var sideBySide: Bool { bottomAvailableWidth >= 600 }
+    var compactSideBySide: Bool {
+        sideBySide && (bottomAvailableWidth < 800 || (isLandscape && size.height > 0 && size.height < 500))
+    }
+    var isWide: Bool {
+        bottomAvailableWidth >= 640 && !(isLandscape && size.height > 0 && size.height < 500)
+    }
+    var useWideControlBar: Bool { bottomAvailableWidth >= 480 }
+
+    /// 小屏横放（Duo 外屏横屏、普通 iPhone 横屏）时系统本身不显示状态栏，保持隐藏避免闪动或压到顶部胶囊。
+    /// Duo 内屏横屏（高 669 ≥ 640）除外，显示控制条时保留右上角竖排状态栏。
+    var hideStatusBarInLandscape: Bool {
+        isLandscape && size.height > 0 && size.height < 640
+    }
+
+    var topPillLeading: CGFloat {
+        if isStandardPhoneLandscape {
+            let leftOcc = max(occlusion.fullLeftWidth, occlusion.topLeftWidth)
+            if leftOcc > 0 { return max(20, leftOcc + 12, safeInsets.left + 8) }
+            if occlusion.fullRightWidth > 0 { return 20 }
+            return orientation == .landscapeRight ? max(20, safeInsets.left + 8) : 20
+        }
+        let safeSide: CGFloat = isLandscape ? 0 : safeInsets.left
+        return max(20, safeSide + 20, occlusion.topLeftWidth + 12)
+    }
+
+    /// 右上角状态胶囊的上、右外边距：避开窗口顶/右安全区与遮挡区。
+    var topPillInsets: (top: CGFloat, trailing: CGFloat) {
+        let baseTop = max(safeInsets.top + 8, occlusion.topCenterBottom + 8, 20)
+        if isStandardPhoneLandscape {
+            let rightOcc = max(occlusion.fullRightWidth, occlusion.topRightWidth)
+            let trailing: CGFloat
+            if rightOcc > 0 {
+                trailing = max(20, rightOcc + 12, safeInsets.right + 8)
+            } else if occlusion.fullLeftWidth > 0 {
+                trailing = 20
+            } else {
+                trailing = orientation == .landscapeLeft ? max(20, safeInsets.right + 8) : 20
+            }
+            return (baseTop, trailing)
+        }
+        let safeRight: CGFloat = isLandscape ? 0 : safeInsets.right
+        let baseTrailing = max(20, safeRight + 20)
+        if occlusion.topRightWidth > 0, baseTop < occlusion.topRightBottom + 4 {
+            let besideTrailing = max(baseTrailing, occlusion.topRightWidth + 12)
+            if size.width - topPillLeading - besideTrailing >= 180 {
+                return (baseTop, besideTrailing)
+            }
+            return (max(baseTop, occlusion.topRightBottom + 8), baseTrailing)
+        }
+        return (baseTop, baseTrailing)
+    }
+}
 
 /// 幻灯片模式的液态玻璃浮层组件（右上角状态胶囊、左下角时钟与文件名卡片、底部宽/紧凑控制条）。
 extension SlideshowView {
@@ -22,7 +148,7 @@ extension SlideshowView {
                 .padding(.vertical, 6)
                 .glassBackground(in: Capsule(), tint: .black.opacity(0.28))
             }
-            .padding(.leading, max(20, windowSafe.left + 20, occlusion.topLeftWidth + 12))
+            .padding(.leading, topPillLeading)
             .padding(.trailing, topInsets.trailing)
             .padding(.top, topInsets.top)
             Spacer()
@@ -32,26 +158,27 @@ extension SlideshowView {
     // MARK: - 液态玻璃时钟与文件名卡片
 
     var infoCard: some View {
-        Button {
+        let compact = compactSideBySide
+        return Button {
             openCurrentForOrganize()
         } label: {
             TimelineView(MinuteTimelineSchedule()) { ctx in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: compact ? 2 : 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: compact ? 6 : 8) {
                         Text(ctx.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-                            .font(.system(size: isWide ? 36 : 30, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(size: compact ? 24 : (isWide ? 36 : 30), weight: .bold, design: .rounded).monospacedDigit())
                             .foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
                             .lineLimit(1)
                         Text(SlideshowLogic.dateText(ctx.date))
-                            .font(.subheadline.weight(.medium))
+                            .font((compact ? Font.caption : Font.subheadline).weight(.medium))
                             .foregroundStyle(.white.opacity(0.84))
                             .lineLimit(1)
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     HStack(spacing: 5) {
                         Text(SlideshowLogic.displayTitle(currentWall?.name ?? current))
-                            .font(.footnote)
+                            .font(compact ? .caption : .footnote)
                             .foregroundStyle(.white.opacity(0.92))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -59,12 +186,12 @@ extension SlideshowView {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.65))
                     }
-                    .frame(maxWidth: isWide ? 280 : 260, alignment: .leading)
+                    .frame(maxWidth: compact ? 160 : (isWide ? 280 : 260), alignment: .leading)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .glassBackground(in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+            .padding(.horizontal, compact ? 12 : 16)
+            .padding(.vertical, compact ? 8 : 11)
+            .glassBackground(in: RoundedRectangle(cornerRadius: compact ? 16 : 20, style: .continuous),
                              tint: .black.opacity(0.28), interactive: true)
         }
         .buttonStyle(.plain)
@@ -73,17 +200,17 @@ extension SlideshowView {
 
     // MARK: - 液态玻璃控制条
 
-    var wideControlBar: some View {
-        HStack(spacing: 4) {
-            playbackButtons
+    func wideControlBar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 2 : 4) {
+            playbackButtons(compact: compact)
             barDivider
-            optionButtons
+            optionButtons(compact: compact)
             barDivider
-            organizeButton
-            closeButton
+            organizeButton(compact: compact)
+            closeButton(compact: compact)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, compact ? 9 : 12)
+        .padding(.vertical, compact ? 5 : 7)
         .glassBackground(in: Capsule(), tint: .black.opacity(0.32))
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -91,7 +218,7 @@ extension SlideshowView {
     var compactControlBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 4) {
-                optionButtons
+                optionButtons(compact: false)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -99,10 +226,10 @@ extension SlideshowView {
             .fixedSize(horizontal: true, vertical: false)
 
             HStack(spacing: 6) {
-                playbackButtons
+                playbackButtons(compact: false)
                 barDivider
-                organizeButton
-                closeButton
+                organizeButton(compact: false)
+                closeButton(compact: false)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -112,23 +239,24 @@ extension SlideshowView {
     }
 
     @ViewBuilder
-    private var playbackButtons: some View {
-        barIconButton("backward.fill", label: "上一张") {
+    private func playbackButtons(compact: Bool) -> some View {
+        barIconButton("backward.fill", label: "上一张", compact: compact) {
             triggerStep(-1)
             pokeHUD()
         }
-        barIconButton(playing ? "pause.fill" : "play.fill", label: playing ? "暂停" : "播放", active: playing) {
+        barIconButton(playing ? "pause.fill" : "play.fill", label: playing ? "暂停" : "播放", active: playing, compact: compact) {
             playing.toggle()
             pokeHUD()
         }
-        barIconButton("forward.fill", label: "下一张") {
+        barIconButton("forward.fill", label: "下一张", compact: compact) {
             triggerStep(1)
             pokeHUD()
         }
     }
 
     @ViewBuilder
-    private var optionButtons: some View {
+    private func optionButtons(compact: Bool) -> some View {
+        let btnH: CGFloat = compact ? 30 : 34
         Button {
             cycleInterval()
             pokeHUD()
@@ -138,36 +266,36 @@ extension SlideshowView {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(.white.opacity(0.94))
-                .padding(.horizontal, 10)
-                .frame(height: 34)
+                .padding(.horizontal, compact ? 8 : 10)
+                .frame(height: btnH)
                 .background(.white.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("切图间隔：\(SlideshowLogic.intervalLabel(intervalSec))")
 
-        barIconButton("shuffle", label: "随机播放", active: shuffle) {
+        barIconButton("shuffle", label: "随机播放", active: shuffle, compact: compact) {
             shuffle.toggle()
             rebuildOrderIfNeeded(keeping: current)
             pokeHUD()
         }
         barIconButton(shouldFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                      label: shouldFill ? "改为完整显示" : "改为铺满屏幕", active: shouldFill) {
+                      label: shouldFill ? "改为完整显示" : "改为铺满屏幕", active: shouldFill, compact: compact) {
             toggleFit()
             pokeHUD()
         }
-        barIconButton("clock", label: showInfo ? "隐藏时钟与文件名" : "显示时钟与文件名", active: showInfo) {
+        barIconButton("clock", label: showInfo ? "隐藏时钟与文件名" : "显示时钟与文件名", active: showInfo, compact: compact) {
             withAnimation(.easeInOut(duration: 0.2)) { showInfo.toggle() }
             pokeHUD()
         }
         barIconButton(keepAwake ? "sun.max.fill" : "sun.max",
-                      label: keepAwake ? "关闭防息屏" : "开启防息屏", active: keepAwake) {
+                      label: keepAwake ? "关闭防息屏" : "开启防息屏", active: keepAwake, compact: compact) {
             keepAwake.toggle()
             pokeHUD()
         }
     }
 
-    private var organizeButton: some View {
+    private func organizeButton(compact: Bool) -> some View {
         Button {
             openCurrentForOrganize()
         } label: {
@@ -176,8 +304,8 @@ extension SlideshowView {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .frame(height: 34)
+                .padding(.horizontal, compact ? 9 : 11)
+                .frame(height: compact ? 30 : 34)
                 .background(.white.opacity(0.16), in: Capsule())
         }
         .buttonStyle(.plain)
@@ -185,18 +313,19 @@ extension SlideshowView {
         .accessibilityLabel("退出幻灯片并打开当前图片的大图预览")
     }
 
-    private var closeButton: some View {
-        barIconButton("xmark", label: "退出幻灯片") {
+    private func closeButton(compact: Bool) -> some View {
+        barIconButton("xmark", label: "退出幻灯片", compact: compact) {
             dismiss()
         }
     }
 
-    private func barIconButton(_ systemName: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func barIconButton(_ systemName: String, label: String, active: Bool = false, compact: Bool = false, action: @escaping () -> Void) -> some View {
+        let side: CGFloat = compact ? 30 : 34
+        return Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: compact ? 14 : 15, weight: .medium))
                 .foregroundStyle(.white.opacity(active ? 1 : 0.85))
-                .frame(width: 34, height: 34)
+                .frame(width: side, height: side)
                 .background(active ? .white.opacity(0.22) : .clear, in: Circle())
                 .contentShape(Circle())
         }

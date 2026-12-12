@@ -350,6 +350,7 @@ enum SharePresenter {
 /// 「已存到相册」这类一闪而过的提示。
 struct NoticeBubble: View {
     let text: String?
+    var edge: Edge = .top
 
     var body: some View {
         Group {
@@ -358,7 +359,7 @@ struct NoticeBubble: View {
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .glassBackground(in: Capsule())
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.move(edge: edge).combined(with: .opacity))
             }
         }
         .animation(.spring(duration: 0.3), value: text)

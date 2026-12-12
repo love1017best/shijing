@@ -19,6 +19,8 @@ struct SettingsPage: View {
     @State private var seenGroups: Set<String> = []
     @State private var confirmCancelAllPending = false
     @Environment(\.isTabActive) private var tabActive
+    @Environment(\.verticalSizeClass) private var vSizeClass
+    private var compactHeight: Bool { vSizeClass == .compact }
     var body: some View {
         Group {
             if let slice = session.settingsSlice {
@@ -50,16 +52,22 @@ struct SettingsPage: View {
             if ProcessInfo.processInfo.arguments.contains("-demoPhoneGroup") { groupRaw = SettingsGroup.phone.rawValue }
             #endif
         }
-        // 三栏切换放在导航栏下面、一条整宽的栏里：导航栏中间只剩两百多 pt（右边还有连接徽标），
-        // 三个中文标签放不下，窄屏上会被挤成「电脑上的…」。放这里滚到哪儿都看得到，还能左右滑。
+        // 竖屏与常规高度下，三栏切换放在导航栏下面一条整宽栏里（窄导航栏中间放不下三个中文标签）；
+        // 普通 iPhone 矮横屏（verticalSizeClass == .compact）导航栏够宽而纵向极矮，收进导航栏中间释放 ~48pt 列表空间。
         .safeAreaInset(edge: .top, spacing: 0) {
-            if showsPager { groupPicker }
+            if showsPager && !compactHeight { groupPicker }
         }
         .onDisappear {
             flushPendingEdits()
             customResolution = false
         }
         .toolbar {
+            if showsPager && compactHeight {
+                ToolbarItem(placement: .principal) {
+                    segmentedPicker
+                        .frame(maxWidth: 420)
+                }
+            }
             if session.savingSettings {
                 ToolbarItem(placement: .automatic) { ProgressView() } // 正在把改动发给电脑
             }
@@ -80,19 +88,23 @@ struct SettingsPage: View {
         return nil
     }
 
-    /// 三栏切换：整宽一条，内容最宽 680 居中，和下面列表的内容对齐。
-    private var groupPicker: some View {
+    private var segmentedPicker: some View {
         Picker("设置分类", selection: $groupRaw) {
             Text("电脑上的拾景").tag(SettingsGroup.mac.rawValue)
             Text(ThisDevice.label).tag(SettingsGroup.phone.rawValue)
             Text("关于").tag(SettingsGroup.about.rawValue)
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 680)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
+    }
+
+    /// 三栏切换：整宽一条，内容最宽 680 居中，和下面列表的内容对齐。
+    private var groupPicker: some View {
+        segmentedPicker
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
     }
 
     /// 三栏分页才要切换控件；截图用的单页（-demoOfflineCache 这些）不显示。
@@ -457,11 +469,11 @@ struct SettingsPage: View {
                 if items.count > 1 {
                     Button("全部取消", role: .destructive) { confirmCancelAllPending = true }
                         .disabled(session.offline)
+                        .cancelAllPendingDialog(count: items.count, isPresented: $confirmCancelAllPending, session: session)
                 }
             } header: {
                 HelpHeader("待删除（\(items.count)）", "图库未连接时点的「删除原图」会先排在电脑上，图库连上后自动删除。\n取消后原图保留，壁纸文件夹里的那份仍处于移出状态。")
             }
-            .cancelAllPendingDialog(count: items.count, isPresented: $confirmCancelAllPending, session: session)
         }
     }
 

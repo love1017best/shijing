@@ -213,6 +213,9 @@ struct AllWallpapersView: View {
     @State private var numbering: [String: Int] = [:]
     @State private var filtered: [Wallpaper] = []
     @State private var indexed = false
+    @Environment(\.verticalSizeClass) private var vSizeClass
+
+    private var compactHeight: Bool { vSizeClass == .compact }
 
     var body: some View {
         let list = indexed ? filtered : session.walls
@@ -226,7 +229,7 @@ struct AllWallpapersView: View {
             }
             if session.walls.isEmpty {
                 ContentUnavailableView("壁纸文件夹是空的", systemImage: "photo.on.rectangle")
-                    .padding(.top, 80)
+                    .padding(.top, compactHeight ? 16 : 80)
             } else if list.isEmpty {
                 ContentUnavailableView {
                     Label("没有符合的图片", systemImage: "magnifyingglass")
@@ -238,7 +241,7 @@ struct AllWallpapersView: View {
                         folder = nil
                     }
                 }
-                .padding(.top, 60)
+                .padding(.top, compactHeight ? 12 : 60)
             } else {
                 WallGrid(
                     session: session,
@@ -264,7 +267,7 @@ struct AllWallpapersView: View {
         }
         .navigationTitle(title(count: list.count))
         .iOSInlineTitle()
-        .searchableAlways(text: $query, prompt: "搜索文件名")
+        .searchableAdaptive(text: $query, prompt: "搜索文件名", alwaysVisible: !compactHeight)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if selecting {
@@ -412,6 +415,8 @@ struct AllWallpapersView: View {
         }
         .padding(12)
         .glassBackground(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }

@@ -28,6 +28,16 @@ struct QueuedActionsView: View {
                         if live {
                             Button("全部确认删除（\(deletes.count) 张）", role: .destructive) { confirmAll = true }
                                 .disabled(busy)
+                                .confirmationDialog(
+                                    "确认删除 \(deletes.count) 张原图？",
+                                    isPresented: $confirmAll,
+                                    titleVisibility: .visible
+                                ) {
+                                    Button("全部删除", role: .destructive) { Task { await session.confirmAllQueuedDeletes() } }
+                                    Button("取消", role: .cancel) {}
+                                } message: {
+                                    Text("逐张从图库中删除，不可撤销。已经不在这一批壁纸里的会跳过。")
+                                }
                         }
                     } header: {
                         Text("待确认删除原图（\(deletes.count)）")
@@ -55,29 +65,10 @@ struct QueuedActionsView: View {
                 }
             }
         }
+        .contentWidthCap(max: 680)
         .navigationTitle("待处理操作")
+        .navigationBarTitleDisplayMode(.inline)
         .connectionToolbar(session)
-        .confirmationDialog(
-            "删除这张原图？",
-            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-            titleVisibility: .visible,
-            presenting: confirm
-        ) { a in
-            Button("删除原图", role: .destructive) { Task { await session.confirmQueuedDelete(a) } }
-            Button("取消", role: .cancel) {}
-        } message: { a in
-            Text("会从图库中删除 \(a.source ?? a.name)，不可撤销，并记进电脑上的删除记录。")
-        }
-        .confirmationDialog(
-            "确认删除 \(deletes.count) 张原图？",
-            isPresented: $confirmAll,
-            titleVisibility: .visible
-        ) {
-            Button("全部删除", role: .destructive) { Task { await session.confirmAllQueuedDeletes() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("逐张从图库中删除，不可撤销。已经不在这一批壁纸里的会跳过。")
-        }
         .sheet(item: $preview) { a in
             QueuedPreviewSheet(session: session, action: a)
         }
@@ -111,6 +102,20 @@ struct QueuedActionsView: View {
                         Button("确认删除", role: .destructive) { confirm = a }
                             .buttonStyle(.borderless)
                             .disabled(busy)
+                            .confirmationDialog(
+                                "删除这张原图？",
+                                isPresented: Binding(
+                                    get: { confirm?.id == a.id },
+                                    set: { if !$0, confirm?.id == a.id { confirm = nil } }
+                                ),
+                                titleVisibility: .visible,
+                                presenting: confirm?.id == a.id ? confirm : nil
+                            ) { item in
+                                Button("删除原图", role: .destructive) { Task { await session.confirmQueuedDelete(item) } }
+                                Button("取消", role: .cancel) {}
+                            } message: { item in
+                                Text("会从图库中删除 \(item.source ?? item.name)，不可撤销，并记进电脑上的删除记录。")
+                            }
                     } else {
                         Text("连接后确认").font(.caption2).foregroundStyle(.tertiary)
                     }
@@ -180,15 +185,27 @@ private struct QueuedPreviewSheet: View {
                 ProgressView().tint(.white)
             }
             VStack {
-                HStack {
-                    Text(action.name).font(.subheadline.bold()).foregroundStyle(.white)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer()
+                HStack(spacing: 10) {
+                    Text(action.name)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .glassBackground(in: Capsule(), tint: .black.opacity(0.32))
+                    Spacer(minLength: 8)
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.white.opacity(0.8))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .glassCircle(size: 36)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
                 Spacer()
             }
         }

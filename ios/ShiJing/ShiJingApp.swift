@@ -161,9 +161,9 @@ struct RootView: View {
     private func tabs(_ session: RemoteSession) -> some View {
         tabView(session)
             .id(session.macID)
-            .overlay(alignment: .top) {
-                NoticeBubble(text: session.coverDepth == 0 ? session.notice : nil)
-                    .padding(.top, 8)
+            .overlay(alignment: .bottom) {
+                NoticeBubble(text: session.coverDepth == 0 ? session.notice : nil, edge: .bottom)
+                    .padding(.bottom, 64)
             }
             .alert("操作没有完成", isPresented: Binding(
                 get: { session.actionError != nil && session.coverDepth == 0 },

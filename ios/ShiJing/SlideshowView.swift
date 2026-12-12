@@ -35,12 +35,13 @@ struct SlideshowView: View {
     @State private var playToken = 0
     /// 物理全屏画布尺寸（用于铺满图片与在窗口尺寸尚未回传前兜底）
     @State private var canvasSize = CGSize.zero
-    /// 窗口安全区与窗口尺寸：整页 ignoresSafeArea 后，安全区靠 WindowMetrics 从窗口精确读取，
+    /// 窗口安全区、窗口尺寸与界面方向：整页 ignoresSafeArea 后，安全区靠 WindowMetrics 从窗口精确读取，
     /// 避免 Duo 外屏 fullScreenCover 受首页浮动标签栏影响把内容区挤偏，也避免转屏读到旧安全区。
     @State var windowSafe = UIEdgeInsets.zero
     @State private var windowSize = CGSize.zero
-    /// 系统报告的四向遮挡区（iOS 27.1+）：覆盖 Duo 外屏竖屏/内屏横屏竖排状态栏、
-    /// 内屏竖屏灵动岛实时活动、以及横屏落在角上的前置摄像头挖孔。
+    @State private var windowOrientation: UIInterfaceOrientation = .unknown
+    /// 系统报告的四向与侧边纵贯遮挡区（iOS 27.1+）：覆盖普通 iPhone 横屏整侧灵动岛/刘海、
+    /// Duo 外屏竖屏/内屏横屏竖排状态栏、内屏竖屏灵动岛实时活动，以及横屏落在角上的前置摄像头挖孔。
     struct OcclusionInsets: Equatable {
         var topRightWidth: CGFloat = 0
         var topRightBottom: CGFloat = 0
@@ -48,6 +49,9 @@ struct SlideshowView: View {
         var topCenterBottom: CGFloat = 0
         var bottomLeftWidth: CGFloat = 0
         var bottomRightWidth: CGFloat = 0
+        /// 普通直板 iPhone 横屏纵贯超过半屏高的侧边遮挡（灵动岛 / 刘海）
+        var fullLeftWidth: CGFloat = 0
+        var fullRightWidth: CGFloat = 0
     }
     @State var occlusion = OcclusionInsets()
     @Environment(\.dismiss) var dismiss
@@ -74,47 +78,22 @@ struct SlideshowView: View {
     private var layoutSize: CGSize {
         windowSize != .zero ? windowSize : canvasSize
     }
-    private var isLandscape: Bool {
-        layoutSize.width > layoutSize.height
+    var layout: SlideshowLayout {
+        SlideshowLayout(
+            size: layoutSize,
+            safeInsets: windowSafe,
+            orientation: windowOrientation,
+            occlusion: occlusion
+        )
     }
+    private var isLandscape: Bool { layout.isLandscape }
     var shouldFill: Bool {
         SlideshowLogic.shouldFill(fitMode: fitMode, isLandscape: isLandscape)
     }
-    private var bottomLeading: CGFloat {
-        max(20, windowSafe.left + 20, occlusion.bottomLeftWidth + 12)
-    }
-    private var bottomTrailing: CGFloat {
-        max(20, windowSafe.right + 20, occlusion.bottomRightWidth + 12)
-    }
-    private var bottomPadding: CGFloat {
-        max(16, windowSafe.bottom + 12)
-    }
-    /// 底部内容区实际可用宽度（已扣掉左右安全区、角落摄像头遮挡和外边距）
-    private var bottomAvailableWidth: CGFloat {
-        max(0, layoutSize.width - bottomLeading - bottomTrailing)
-    }
-    var isWide: Bool { bottomAvailableWidth >= 640 }
-    /// 小屏横放（Duo 外屏横屏、普通 iPhone 横屏）时系统本身不显示状态栏，保持隐藏避免闪动或压到顶部胶囊。
-    /// Duo 内屏横屏（高 669 ≥ 640）除外，显示控制条时保留右上角竖排状态栏。
-    private var hideStatusBarInLandscape: Bool {
-        isLandscape && layoutSize.height > 0 && layoutSize.height < 640
-    }
-
-    /// 右上角状态胶囊的上、右外边距：避开窗口顶/右安全区，并在与 Duo 竖排状态栏或灵动岛实时活动
-    /// 纵向重叠时优先向左让开；若右侧遮挡过宽放不下胶囊，则落到其下方。
-    var topPillInsets: (top: CGFloat, trailing: CGFloat) {
-        let baseTop = max(windowSafe.top + 8, occlusion.topCenterBottom + 8, 20)
-        let baseTrailing = max(20, windowSafe.right + 20)
-        if occlusion.topRightWidth > 0, baseTop < occlusion.topRightBottom + 4 {
-            let besideTrailing = max(baseTrailing, occlusion.topRightWidth + 12)
-            let leftClear = max(20, windowSafe.left + 20, occlusion.topLeftWidth + 12)
-            if layoutSize.width - leftClear - besideTrailing >= 180 {
-                return (baseTop, besideTrailing)
-            }
-            return (max(baseTop, occlusion.topRightBottom + 8), baseTrailing)
-        }
-        return (baseTop, baseTrailing)
-    }
+    var isWide: Bool { layout.isWide }
+    var compactSideBySide: Bool { layout.compactSideBySide }
+    var topPillLeading: CGFloat { layout.topPillLeading }
+    var topPillInsets: (top: CGFloat, trailing: CGFloat) { layout.topPillInsets }
 
     var body: some View {
         ZStack {
@@ -169,9 +148,19 @@ struct SlideshowView: View {
                     guard w > 0, h > 0 else { return OcclusionInsets() }
                     var out = OcclusionInsets()
                     for rect in proxy.reservedRegions(kind: .occlusion).map(\.frame) {
-                        guard !rect.isEmpty, rect.width < w * 0.85, rect.height < h * 0.85 else { continue }
+                        guard !rect.isEmpty, rect.width < w * 0.85 else { continue }
                         let rightBiased = rect.maxX > w * 0.75 && rect.minX > (w - rect.maxX) + 20
                         let leftBiased = rect.minX < w * 0.25 && (w - rect.maxX) > rect.minX + 20
+                        // 普通 iPhone 横屏的灵动岛/刘海纵贯超过半屏高（甚至 100% 屏高），单独记录为侧边纵贯遮挡
+                        if rect.height >= h * 0.5, rect.width < w * 0.45 {
+                            if leftBiased {
+                                out.fullLeftWidth = max(out.fullLeftWidth, max(0, rect.maxX))
+                            } else if rightBiased {
+                                out.fullRightWidth = max(out.fullRightWidth, max(0, w - rect.minX))
+                            }
+                            continue
+                        }
+                        guard rect.height < h * 0.85 else { continue }
                         // 顶部遮挡：区分靠右（Duo 竖排状态栏/灵动岛/右上角摄像头）、靠左和居中（普通 iPhone 灵动岛）
                         if rect.minY < 120 {
                             if rightBiased {
@@ -205,12 +194,13 @@ struct SlideshowView: View {
             }
 
             // 3. 底部液态玻璃信息卡（时钟 + 文件名）与自动隐藏控制胶囊
+            let lay = layout
             VStack(spacing: 12) {
                 Spacer()
-                if bottomAvailableWidth >= 800 {
-                    // 足够宽（Duo 内屏横屏、iPad）：信息卡靠左、控制条同排不重叠
+                if lay.sideBySide {
+                    // 足够宽（iPad、Duo 内/外屏横屏、普通 iPhone 横屏）：信息卡靠左、控制条同排不重叠
                     // 分层 layoutPriority 避免 HStack 与 Spacer 平分提议宽度把按钮或文件名压扁
-                    HStack(alignment: .bottom, spacing: 12) {
+                    HStack(alignment: .bottom, spacing: lay.compactSideBySide ? 10 : 12) {
                         if showInfo {
                             infoCard
                                 .layoutPriority(1)
@@ -221,7 +211,7 @@ struct SlideshowView: View {
                             Spacer(minLength: 0)
                         }
                         if showHUD {
-                            wideControlBar
+                            wideControlBar(compact: lay.compactSideBySide)
                                 .layoutPriority(2)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
@@ -230,15 +220,15 @@ struct SlideshowView: View {
                         }
                     }
                 } else {
-                    // 中等与窄屏（Duo 内屏竖屏、外屏横竖屏、普通 iPhone）：上下分层排布，绝不遮挡
+                    // 窄屏竖放（普通 iPhone 竖屏、Duo 外屏竖屏）：上下分层排布，绝不遮挡
                     VStack(alignment: .leading, spacing: 12) {
                         if showInfo {
                             infoCard
                         }
                         if showHUD {
                             Group {
-                                if bottomAvailableWidth >= 480 {
-                                    wideControlBar
+                                if lay.useWideControlBar {
+                                    wideControlBar(compact: false)
                                 } else {
                                     compactControlBar
                                 }
@@ -249,17 +239,18 @@ struct SlideshowView: View {
                     }
                 }
             }
-            .padding(.leading, bottomLeading)
-            .padding(.trailing, bottomTrailing)
-            .padding(.bottom, bottomPadding)
+            .padding(.leading, lay.bottomLeading)
+            .padding(.trailing, lay.bottomTrailing)
+            .padding(.bottom, lay.bottomPadding)
         }
         .ignoresSafeArea()
-        .background(WindowMetrics { insets, size in
+        .background(WindowMetrics { insets, size, orientation in
             if insets != windowSafe { windowSafe = insets }
             if size != windowSize { windowSize = size }
+            if orientation != windowOrientation { windowOrientation = orientation }
         }.allowsHitTesting(false))
         .preferredColorScheme(.dark)
-        .statusBarHiddenCompat(!showHUD || hideStatusBarInLandscape)
+        .statusBarHiddenCompat(!showHUD || layout.hideStatusBarInLandscape)
         #if os(iOS)
         .persistentSystemOverlays(showHUD ? .automatic : .hidden)
         #endif

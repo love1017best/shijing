@@ -18,9 +18,11 @@ enum RecordsGroup: String, CaseIterable {
 struct RecordsPage: View {
     let session: RemoteSession
     @Environment(\.isTabActive) private var tabActive
+    @Environment(\.verticalSizeClass) private var vSizeClass
     @AppStorage("recordsGroup") private var groupRaw = RecordsGroup.log.rawValue
     /// 显示过的栏：没显示过的不构建、也不发请求（三页各有各的）
     @State private var seenGroups: Set<String> = []
+    private var compactHeight: Bool { vSizeClass == .compact }
 
     var body: some View {
         Group {
@@ -43,9 +45,17 @@ struct RecordsPage: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("记录")
         .navigationBarTitleDisplayMode(.inline)
-        // 切换栏放在导航栏下面一条整宽的栏里，和设置页同一个做法：导航栏中间放不下三个中文标签
+        // 常规高度下切换栏放在导航栏下面整宽栏里；普通 iPhone 矮横屏收进导航栏中间，多留 ~48pt 列表空间。
         .safeAreaInset(edge: .top, spacing: 0) {
-            if showsPager { picker }
+            if showsPager && !compactHeight { picker }
+        }
+        .toolbar {
+            if showsPager && compactHeight {
+                ToolbarItem(placement: .principal) {
+                    segmentedPicker
+                        .frame(maxWidth: 420)
+                }
+            }
         }
         .connectionToolbar(session)
         .onAppear {
@@ -63,18 +73,22 @@ struct RecordsPage: View {
         session.hasState && session.hasSettings
     }
 
-    private var picker: some View {
+    private var segmentedPicker: some View {
         Picker("记录分类", selection: $groupRaw) {
             ForEach(RecordsGroup.allCases, id: \.rawValue) { g in
                 Text(g.title).tag(g.rawValue)
             }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 680)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
+    }
+
+    private var picker: some View {
+        segmentedPicker
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
     }
 
     /// 三栏并排，左右滑也能切换（分段控件和翻页用同一个 selection）。
@@ -165,17 +179,21 @@ struct RecordsCacheNote: View {
     }
 }
 
-/// 不在 List 里的页面（日志、空状态）用的顶部说明：一行提示 + 分隔线。
+/// 不在 List 里的页面（日志、空状态）用的顶部说明：一行提示 + 分隔线（宽屏时与下方 680pt 日志内容左对齐）。
 struct RecordsCacheHeader: View {
     let session: RemoteSession
     let at: Date?
 
     var body: some View {
         if let at {
-            RecordsCacheNote(session: session, at: at)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal).padding(.vertical, 8)
-            Divider()
+            VStack(spacing: 0) {
+                RecordsCacheNote(session: session, at: at)
+                    .frame(maxWidth: 680, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                Divider()
+            }
         }
     }
 }
@@ -564,6 +582,10 @@ struct ExcludedView: View {
                                 Label("全部恢复（\(items.count) 张）", systemImage: "arrow.uturn.backward")
                             }
                             .disabled(session.offline || !restoring.isEmpty)
+                            .confirmationDialog("恢复全部 \(items.count) 张？", isPresented: $confirmAll, titleVisibility: .visible) {
+                                Button("全部恢复") { Task { await restore(nil) } }
+                                Button("取消", role: .cancel) {}
+                            }
                         }
                     }
                 }
@@ -572,10 +594,6 @@ struct ExcludedView: View {
             } else {
                 ProgressView()
             }
-        }
-        .confirmationDialog("恢复全部 \(items?.count ?? 0) 张？", isPresented: $confirmAll, titleVisibility: .visible) {
-            Button("全部恢复") { Task { await restore(nil) } }
-            Button("取消", role: .cancel) {}
         }
         // 仅在记录页激活时响应状态变化，避免切在概览/设置页时离屏重复拉取不再选名单
         .task(id: "\(tabActive)|\(session.offline)|\(session.lastRunAt)|\(session.excludedCount)") {

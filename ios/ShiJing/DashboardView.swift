@@ -11,7 +11,9 @@ enum DashboardLayoutMode: Equatable {
     case wide
 
     static func resolve(size: CGSize) -> DashboardLayoutMode {
-        if size.width >= 680 && (size.height == 0 || size.height >= 500) {
+        // 门槛取 780：确保右栏（≥ 320pt）与左栏壁纸网格都足够舒展；
+        // iPad mini 竖屏（744pt）和中等分屏（680–779pt）走居中收窄单栏，避免方案行被挤窄截断。
+        if size.width >= 780 && (size.height == 0 || size.height >= 500) {
             return .wide
         }
         // 门槛取 540：Duo 外屏横屏扣掉右侧 84pt 系统标签栏后内容区宽约 585–594pt、高约 380–400pt，
@@ -121,6 +123,7 @@ struct DashboardView: View {
                     lastRunSection(dash.last)
                     overviewSection(dash)
                 }
+                .contentWidthCap(max: 680)
             }
         } else {
             ConnectionFallback(session: session)
@@ -163,7 +166,7 @@ struct DashboardView: View {
                 }
                 .contentMargins(.leading, gap / 2, for: .scrollContent)
                 .contentMargins(.trailing, gap + safe.trailing, for: .scrollContent)
-                .frame(width: max(300, width * 0.36) + safe.trailing)
+                .frame(width: max(320, width * 0.36) + safe.trailing)
             }
             .padding(.top, 12) // 和上面的横幅卡留一点距离（两栏的列表本身没有外面的上边距）
             .scrollContentBackground(.hidden)

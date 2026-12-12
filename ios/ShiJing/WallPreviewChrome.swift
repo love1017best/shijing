@@ -13,6 +13,7 @@ struct WallPreviewLayout: Equatable {
     let orientation: UIInterfaceOrientation
     let cameraFrame: CGRect
     let topRightOcclusion: WallPreview.TopRightOcclusion
+    var hasUndo: Bool = false
 
     /// 宽屏（Duo 内屏、iPad）：按钮照系统相册放到顶部一排。
     var wide: Bool { size.width >= 640 }
@@ -81,8 +82,13 @@ struct WallPreviewLayout: Equatable {
         !isLandscape || isStandardPhoneLandscape
     }
 
-    /// 侧列放不下常规尺寸时的小一号（如 iPhone SE 横放高 375）。
-    var tightColumn: Bool { sideColumn && size.height < 380 }
+    /// 侧列放不下常规尺寸时的小一号：
+    /// - 极矮横屏（如 iPhone SE 横放高 375）；
+    /// - 出现「撤销」按钮时整列净高升至 358pt，矮横屏（普通 iPhone 横屏 393–440、Duo 外屏横屏 457–466）
+    ///   同步切换紧凑尺寸，避免按钮贴近上下圆角或底边安全区。
+    var tightColumn: Bool {
+        sideColumn && (size.height < 380 || (hasUndo && isLandscape && size.height < 470))
+    }
 
     /// 胶片条及文件名卡在按钮列那一侧需要让开的宽度：边缘内边距 + 最宽胶囊 + 12pt 间距。
     /// Duo 常规下为 24 + 48 + 12 = 84；普通 iPhone 向右横屏避开灵动岛时随边缘内边距同步增大。
@@ -90,6 +96,42 @@ struct WallPreviewLayout: Equatable {
         guard sideColumn else { return 0 }
         let pillWidth: CGFloat = tightColumn ? 42 : 48
         return sideColumnEdgePadding + pillWidth + 12
+    }
+
+    /// 普通 iPhone 横屏时若灵动岛位于左侧，底部胶片条与文件名卡左侧需避让灵动岛区域。
+    var oppositeSideInset: CGFloat {
+        guard isStandardPhoneLandscape else { return 0 }
+        if cameraFrame != .zero, cameraFrame.width < size.width / 2 {
+            if cameraFrame.midX < size.width / 2 {
+                return max(20, cameraFrame.maxX + 8, safeInsets.left + 4)
+            }
+            return 0
+        }
+        if orientation == .landscapeRight, safeInsets.left > 0 {
+            return max(20, safeInsets.left + 4)
+        }
+        return 0
+    }
+
+    /// 胶片条左侧需裁切让开的宽度（左按钮列或普通 iPhone 左灵动岛）。
+    var filmStripLeadingInset: CGFloat {
+        if sideColumn && !columnOnRight { return filmStripSideInset }
+        return oppositeSideInset
+    }
+
+    /// 胶片条右侧需裁切让开的宽度（右按钮列）。
+    var filmStripTrailingInset: CGFloat {
+        if sideColumn && columnOnRight { return filmStripSideInset }
+        return 0
+    }
+
+    /// 底栏文件名卡片和运行提示在默认 20pt 左右留白之外额外追加的左右内边距。
+    var bottomContentLeadingExtra: CGFloat {
+        max(0, filmStripLeadingInset - 20)
+    }
+
+    var bottomContentTrailingExtra: CGFloat {
+        max(0, filmStripTrailingInset - 20)
     }
 }
 
@@ -317,7 +359,8 @@ extension WallPreview {
 
     func bottomBar(_ w: Wallpaper) -> some View {
         let lay = layout
-        let sideClear = lay.sideColumn ? max(0, lay.filmStripSideInset - 20) : 0
+        let leadingExtra = lay.bottomContentLeadingExtra
+        let trailingExtra = lay.bottomContentTrailingExtra
         return VStack(alignment: .leading, spacing: 10) {
             // 把手：上滑 / 点它显示、收起文件名（VoiceOver 用户没法靠滑动）
             Button {
@@ -331,10 +374,10 @@ extension WallPreview {
             .accessibilityLabel(showsInfo ? "收起文件名" : "显示文件名")
 
             // 缩略图条撑满整行，当前那张对齐屏幕正中（内屏侧边的传感器区会让这条变窄，不能用它自己的正中）；
-            // 侧边有一列按钮时让开按钮列（直接缩窄这条，加 padding 挡不住滚动内容画到屏幕边上），
+            // 侧边有一列按钮或普通 iPhone 左灵动岛时分别从左右让开（直接缩窄这条，加 padding 挡不住滚动内容画到屏幕边上），
             // 条按自己的正中（照系统相册）
             FilmStrip(session: session, current: current, screenMidX: lay.sideColumn ? nil : screenMidX,
-                      inset: lay.filmStripSideInset, insetOnRight: lay.columnOnRight) { go(to: $0) }
+                      leadingInset: lay.filmStripLeadingInset, trailingInset: lay.filmStripTrailingInset) { go(to: $0) }
                 .padding(.horizontal, -20)
 
             if showsInfo {
@@ -346,14 +389,16 @@ extension WallPreview {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassBackground(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(lay.columnOnRight ? .trailing : .leading, sideClear)
+                .padding(.leading, leadingExtra)
+                .padding(.trailing, trailingExtra)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if session.isRunning {
                 Label("正在更换壁纸，等更换完成后再整理", systemImage: "hourglass")
                     .font(.footnote).foregroundStyle(.secondary)
-                    .padding(lay.columnOnRight ? .trailing : .leading, sideClear)
+                    .padding(.leading, leadingExtra)
+                    .padding(.trailing, trailingExtra)
             }
 
             if !lay.wide && !lay.sideColumn { actionRow(w) } // 宽屏的按钮在顶栏，侧边一列时在侧列里

@@ -48,14 +48,15 @@ struct PendingQueueView: View {
                             confirmAll = true
                         }
                         .disabled(session.offline || !canceling.isEmpty)
+                        .cancelAllPendingDialog(count: items.count, isPresented: $confirmAll, session: session)
                     }
                 }
             }
         }
+        .contentWidthCap(max: 680)
         .navigationTitle("待删除原图")
         .navigationBarTitleDisplayMode(.inline)
         .connectionToolbar(session)
-        .cancelAllPendingDialog(count: items.count, isPresented: $confirmAll, session: session)
     }
 
     private func cancel(_ item: PendingItem) async {

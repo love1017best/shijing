@@ -173,15 +173,19 @@ extension View {
     func iOSKeyboard(_ type: UIKeyboardType) -> some View { keyboardType(type) }
     func iOSOneTimeCode() -> some View { textContentType(.oneTimeCode) }
     func iOSInlineTitle() -> some View { navigationBarTitleDisplayMode(.inline) }
-    /// 搜索框一直显示在标题下面（默认会随滚动隐藏）；macOS 上没这个位置
-    func searchableAlways(text: Binding<String>, prompt: String) -> some View {
-        searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+    /// 竖屏与宽屏常驻显示搜索框；普通 iPhone 矮横屏改为下拉自动显隐，释放垂直视口。
+    func searchableAdaptive(text: Binding<String>, prompt: String, alwaysVisible: Bool) -> some View {
+        searchable(
+            text: text,
+            placement: .navigationBarDrawer(displayMode: alwaysVisible ? .always : .automatic),
+            prompt: prompt
+        )
     }
     #else
     func iOSKeyboard(_ type: KeyboardKind) -> some View { self }
     func iOSOneTimeCode() -> some View { self }
     func iOSInlineTitle() -> some View { self }
-    func searchableAlways(text: Binding<String>, prompt: String) -> some View {
+    func searchableAdaptive(text: Binding<String>, prompt: String, alwaysVisible: Bool) -> some View {
         searchable(text: text, prompt: prompt)
     }
     #endif

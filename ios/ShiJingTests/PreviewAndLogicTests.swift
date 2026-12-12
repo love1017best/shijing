@@ -130,6 +130,23 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertFalse(phoneLandscapeLeft.tightColumn)
         XCTAssertEqual(phoneLandscapeLeft.sideColumnEdgePadding, 24)
         XCTAssertEqual(phoneLandscapeLeft.filmStripSideInset, 84)
+        XCTAssertEqual(phoneLandscapeLeft.oppositeSideInset, 66)
+        XCTAssertEqual(phoneLandscapeLeft.filmStripLeadingInset, 66)
+        XCTAssertEqual(phoneLandscapeLeft.filmStripTrailingInset, 84)
+        XCTAssertEqual(phoneLandscapeLeft.bottomContentLeadingExtra, 46)
+        XCTAssertEqual(phoneLandscapeLeft.bottomContentTrailingExtra, 64)
+
+        // 1b. 普通 iPhone 横屏出现「撤销」按钮时（高 402 < 470）自动切换紧凑列避免贴边
+        let phoneLandscapeWithUndo = WallPreviewLayout(
+            size: CGSize(width: 874, height: 402),
+            safeInsets: UIEdgeInsets(top: 0, left: 62, bottom: 20, right: 62),
+            orientation: .landscapeRight,
+            cameraFrame: CGRect(x: 0, y: 2, width: 54, height: 402),
+            topRightOcclusion: noTopRight,
+            hasUndo: true
+        )
+        XCTAssertTrue(phoneLandscapeWithUndo.tightColumn)
+        XCTAssertEqual(phoneLandscapeWithUndo.filmStripSideInset, 78)
 
         // 2. 普通 iPhone 横屏（灵动岛在右侧，如 iPhone 18 Pro 向右横屏 874×402）
         //    按钮列仍在右侧，但避开整个右侧灵动岛区域（occlusion 54 + 12 = 66，safe 62 + 4 = 66）
@@ -144,6 +161,9 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertTrue(phoneLandscapeRight.columnOnRight)
         XCTAssertEqual(phoneLandscapeRight.sideColumnEdgePadding, 66)
         XCTAssertEqual(phoneLandscapeRight.filmStripSideInset, 126)
+        XCTAssertEqual(phoneLandscapeRight.oppositeSideInset, 0)
+        XCTAssertEqual(phoneLandscapeRight.filmStripLeadingInset, 0)
+        XCTAssertEqual(phoneLandscapeRight.filmStripTrailingInset, 126)
 
         // 3. 普通 iPhone 横屏（iOS 27.1 以前无 occlusion 数据，靠 orientation 区分左右）
         let legacyLeftIsland = WallPreviewLayout(
@@ -278,15 +298,100 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 594, height: 392)), .compactWide)
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 585, height: 386)), .compactWide)
 
-        // 高宽屏（iPad、Duo 内屏横屏）保持顶部固定大横幅 + 下方两栏
+        // 高宽屏（标准 iPad 竖/横屏、Duo 内屏横屏）保持顶部固定大横幅 + 下方两栏
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 867, height: 585)), .wide)
-        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 744, height: 1000)), .wide)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 820, height: 1080)), .wide)
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 1133, height: 640)), .wide)
 
-        // 竖屏手机、Duo 外屏竖屏与 Duo 内屏竖屏保持单栏列表
+        // 竖屏手机、Duo 外/内屏竖屏、iPad mini 竖屏（744pt）与窄分屏保持单栏收窄列表
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 744, height: 1000)), .stacked)
+        XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 720, height: 900)), .stacked)
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 402, height: 700)), .stacked)
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 373, height: 580)), .stacked)
         XCTAssertEqual(DashboardLayoutMode.resolve(size: CGSize(width: 669, height: 800)), .stacked)
         XCTAssertEqual(DashboardLayoutMode.resolve(size: .zero), .stacked)
+    }
+
+    func testSlideshowLayout() {
+        let zeroOcc = SlideshowView.OcclusionInsets()
+
+        // 1. 普通 iPhone 横屏（灵动岛在左侧 874×402）：左侧避开灵动岛，右侧只留 20pt，底栏单排紧凑并排
+        let phoneLeft = SlideshowLayout(
+            size: CGSize(width: 874, height: 402),
+            safeInsets: UIEdgeInsets(top: 0, left: 62, bottom: 20, right: 62),
+            orientation: .landscapeRight,
+            occlusion: SlideshowView.OcclusionInsets(fullLeftWidth: 54)
+        )
+        XCTAssertTrue(phoneLeft.isStandardPhoneLandscape)
+        XCTAssertEqual(phoneLeft.bottomLeading, 70)
+        XCTAssertEqual(phoneLeft.bottomTrailing, 20)
+        XCTAssertTrue(phoneLeft.sideBySide)
+        XCTAssertTrue(phoneLeft.compactSideBySide)
+        XCTAssertTrue(phoneLeft.hideStatusBarInLandscape)
+        XCTAssertEqual(phoneLeft.topPillLeading, 70)
+        XCTAssertEqual(phoneLeft.topPillInsets.trailing, 20)
+
+        // 2. 普通 iPhone 横屏（灵动岛在右侧 874×402）：右侧避开灵动岛，左侧只留 20pt
+        let phoneRight = SlideshowLayout(
+            size: CGSize(width: 874, height: 402),
+            safeInsets: UIEdgeInsets(top: 0, left: 62, bottom: 20, right: 62),
+            orientation: .landscapeLeft,
+            occlusion: SlideshowView.OcclusionInsets(fullRightWidth: 54)
+        )
+        XCTAssertTrue(phoneRight.isStandardPhoneLandscape)
+        XCTAssertEqual(phoneRight.bottomLeading, 20)
+        XCTAssertEqual(phoneRight.bottomTrailing, 70)
+        XCTAssertEqual(phoneRight.topPillLeading, 20)
+        XCTAssertEqual(phoneRight.topPillInsets.trailing, 70)
+
+        // 3. 普通 iPhone 竖屏（402×874）：窄屏上下堆叠，不隐藏状态栏
+        let phonePortrait = SlideshowLayout(
+            size: CGSize(width: 402, height: 874),
+            safeInsets: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0),
+            orientation: .portrait,
+            occlusion: zeroOcc
+        )
+        XCTAssertFalse(phonePortrait.isStandardPhoneLandscape)
+        XCTAssertFalse(phonePortrait.sideBySide)
+        XCTAssertFalse(phonePortrait.hideStatusBarInLandscape)
+
+        // 4. iPhone Duo 外屏横放（678×457）：不归类普通 iPhone，宽 ≥ 600 采用紧凑并排
+        let duoOuterLandscape = SlideshowLayout(
+            size: CGSize(width: 678, height: 457),
+            safeInsets: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84),
+            orientation: .landscapeRight,
+            occlusion: SlideshowView.OcclusionInsets(topLeftWidth: 57)
+        )
+        XCTAssertFalse(duoOuterLandscape.isStandardPhoneLandscape)
+        XCTAssertEqual(duoOuterLandscape.bottomLeading, 20)
+        XCTAssertEqual(duoOuterLandscape.bottomTrailing, 20)
+        XCTAssertTrue(duoOuterLandscape.sideBySide)
+        XCTAssertTrue(duoOuterLandscape.compactSideBySide)
+        XCTAssertTrue(duoOuterLandscape.hideStatusBarInLandscape)
+
+        // 5. iPhone Duo 内屏横放（951×669）：高 ≥ 640 保留状态栏，常规并排
+        let duoInnerLandscape = SlideshowLayout(
+            size: CGSize(width: 951, height: 669),
+            safeInsets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+            orientation: .landscapeLeft,
+            occlusion: SlideshowView.OcclusionInsets(topRightWidth: 84, topRightBottom: 124.5)
+        )
+        XCTAssertFalse(duoInnerLandscape.isStandardPhoneLandscape)
+        XCTAssertTrue(duoInnerLandscape.sideBySide)
+        XCTAssertFalse(duoInnerLandscape.compactSideBySide)
+        XCTAssertFalse(duoInnerLandscape.hideStatusBarInLandscape)
+        XCTAssertEqual(duoInnerLandscape.topPillInsets.trailing, 96)
+
+        // 6. iPad 横屏（1194×834）：宽屏常规并排
+        let ipadLandscape = SlideshowLayout(
+            size: CGSize(width: 1194, height: 834),
+            safeInsets: UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0),
+            orientation: .landscapeLeft,
+            occlusion: zeroOcc
+        )
+        XCTAssertFalse(ipadLandscape.isStandardPhoneLandscape)
+        XCTAssertTrue(ipadLandscape.sideBySide)
+        XCTAssertFalse(ipadLandscape.compactSideBySide)
+        XCTAssertFalse(ipadLandscape.hideStatusBarInLandscape)
     }
 }

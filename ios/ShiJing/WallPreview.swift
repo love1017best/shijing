@@ -100,8 +100,15 @@ struct WallPreview: View {
             safeInsets: windowSafe,
             orientation: windowOrientation,
             cameraFrame: cameraFrame,
-            topRightOcclusion: topRightOcclusion
+            topRightOcclusion: topRightOcclusion,
+            hasUndo: session.undoName != nil
         )
+    }
+
+    /// 顶部提示气泡的上边距：有顶栏时落在编号胶囊正下方，全屏时避开状态栏与灵动岛。
+    private var noticeTopPadding: CGFloat {
+        if chrome, topBarBottom > 0 { return topBarBottom + 8 }
+        return max(windowSafe.top + 12, 28)
     }
 
     /// 宽屏（Duo 内屏、iPad）：按钮照系统相册放到顶部一排。普通 iPhone（402 宽）放不下
@@ -140,6 +147,7 @@ struct WallPreview: View {
                 topRightOcclusion: $topRightOcclusion,
                 topBarBottom: topBarBottom,
                 bottomBarTop: bottomBarTop,
+                windowSafeBottom: windowSafe.bottom,
                 onDismiss: { dismiss() }
             )
             // 顶栏底栏浮在图上
@@ -183,7 +191,7 @@ struct WallPreview: View {
             if size != windowSize { windowSize = size }
             if orientation != windowOrientation { windowOrientation = orientation }
         }.allowsHitTesting(false))
-        .overlay(alignment: .top) { NoticeBubble(text: session.notice).padding(.top, 60) }
+        .overlay(alignment: .top) { NoticeBubble(text: session.notice).padding(.top, noticeTopPadding) }
         .presentationBackground(.clear)
         .preferredColorScheme(.dark)
         // 隐藏顶栏底栏时状态栏也藏掉；小屏横放（外屏、普通手机）也一样：系统本来就不显示，
@@ -269,6 +277,7 @@ private struct PreviewCanvas: View {
     @Binding var topRightOcclusion: WallPreview.TopRightOcclusion
     let topBarBottom: CGFloat
     let bottomBarTop: CGFloat?
+    let windowSafeBottom: CGFloat
     let onDismiss: () -> Void
 
     private enum Axis { case page, dismiss, levels, pan, ignore }
@@ -441,6 +450,7 @@ private struct PreviewCanvas: View {
                     let d = p.d
                     PreviewPage(session: session, wall: p.w, size: size,
                                 fitInsets: fitInsets(size),
+                                offlineHintBottom: offlineHintBottom(size),
                                 flipped: d == 0 && flipped,
                                 scale: d == 0 ? scale : 1,
                                 offset: d == 0 ? offset : .zero)
@@ -454,6 +464,13 @@ private struct PreviewCanvas: View {
     private func fitInsets(_ size: CGSize) -> (top: CGFloat, bottom: CGFloat) {
         guard chrome, let b = bottomBarTop, !dismissing else { return (0, 0) }
         return (topBarBottom, max(0, size.height - b))
+    }
+
+    private func offlineHintBottom(_ size: CGSize) -> CGFloat {
+        if chrome, let b = bottomBarTop, !dismissing {
+            return max(0, size.height - b) + 8
+        }
+        return max(windowSafeBottom + 12, 24)
     }
 
     private func step(_ d: Int) {
