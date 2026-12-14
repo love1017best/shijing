@@ -47,6 +47,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		}
 	}
 	dataDir := filepath.Dir(a.cfgPath)
+	logDir := diagLogDir(dataDir)
 	group(c, "信息", "图标取自 Lucide（ISC 许可）。",
 		infoRow(iconUser, "作者", author, nil),
 		infoRow(iconTag, "版本", a.versionLabel(), nil),
@@ -54,6 +55,13 @@ func (a *app) aboutPage(c *ui.Context) {
 		infoRow(iconFolder, "数据文件夹", tildify(dataDir), func() {
 			iconButton(c, iconExternal, "在 Finder 中显示").Label("数据文件夹 在 Finder 中显示").
 				OnClick(func() { a.openPath(dataDir) })
+		}),
+		infoRow(iconInfo, "诊断日志", tildify(logDir), func() {
+			iconButton(c, iconExternal, "在 Finder 中显示").Label("诊断日志 在 Finder 中显示").
+				OnClick(func() {
+					_ = os.MkdirAll(logDir, 0o755)
+					a.openPath(logDir)
+				})
 		}),
 	)
 }

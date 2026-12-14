@@ -73,6 +73,7 @@ func setupBackground(a *app, win *mygo.Window) {
 			return
 		}
 		quitting = true
+		a.diagf("QUIT", "收到退出事件，正在清理并退出")
 		a.closeSlideshow(false)
 		if a.stopTimers != nil {
 			a.stopTimers()

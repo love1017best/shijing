@@ -89,6 +89,7 @@ func (a *app) startRunWith(o runOpts) {
 	a.last = nil
 	a.runStats = runStats{runDelete: cfg.DeleteDuringFilter}
 	a.stopReq.Store(false)
+	a.diagf("RUN", "开始换一批 from=%q auto=%v delete=%v", o.from, auto, cfg.DeleteDuringFilter)
 	a.appendLog(strings.Repeat("─", 50))
 	a.appendLog("▶ " + time.Now().Format("2006-01-02 15:04:05") + " 开始运行")
 	if auto {
@@ -111,8 +112,12 @@ func (a *app) startRunWith(o runOpts) {
 		switch {
 		case errors.Is(err, core.ErrCanceled):
 			a.logf("⏹️ 已停止")
+			a.diagf("RUN", "换一批已停止")
 		case err != nil:
 			a.logf("❌ %v", err)
+			a.diagf("RUN", "换一批失败: %v", err)
+		default:
+			a.diagf("RUN", "换一批完成 copied=%d deleted=%d elapsed=%s", sum.Copy.Copied, sum.Sort.Deleted, sum.Elapsed.Round(time.Millisecond))
 		}
 		a.update(func() {
 			// 在主线程一次性排空全部残留的日志、进度与删除事件，再切为非运行态，

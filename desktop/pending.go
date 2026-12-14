@@ -191,6 +191,10 @@ func (a *app) applyPending(res core.PendingResult) {
 			a.pending = kept
 		}
 	}
+	if len(res.Deleted)+len(res.Gone)+len(res.Stale)+len(res.Kept) > 0 {
+		a.diagf("PENDING", "执行排队删除完成 deleted=%d gone=%d stale=%d kept=%d",
+			len(res.Deleted), len(res.Gone), len(res.Stale), len(res.Kept))
+	}
 	a.savePending()
 }
 

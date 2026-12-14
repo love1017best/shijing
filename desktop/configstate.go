@@ -220,6 +220,9 @@ func (a *app) autosave() {
 	}
 	cfg := a.buildConfig()
 	if err := core.SaveConfig(a.cfgPath, cfg); err != nil {
+		if !sameFailed {
+			a.diagf("CONFIG", "自动保存配置失败: %v", err)
+		}
 		a.saveErr = err.Error()
 		failed := cfg
 		a.saveFailedCfg = &failed

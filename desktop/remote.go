@@ -16,6 +16,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -176,12 +177,18 @@ func (rs *remoteServer) start() {
 	defer rs.mu.Unlock()
 	if err != nil {
 		rs.listenErr = err.Error()
+		rs.a.diagf("REMOTE", "启动监听失败: %v", err)
 		return
 	}
 	rs.listenErr = ""
 	rs.port = ln.Addr().(*net.TCPAddr).Port
+	rs.a.diagf("REMOTE", "遥控服务已启动 port=%d", rs.port)
 	rs.srv = &http.Server{Handler: rs.handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func(srv *http.Server) { _ = srv.Serve(ln) }(rs.srv)
+	go func(srv *http.Server) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			rs.a.diagf("REMOTE", "HTTP 服务异常退出: %v", err)
+		}
+	}(rs.srv)
 	if rs.advertise != nil {
 		txt := []string{
 			fmt.Sprintf("api=%d", remoteAPIVer),
@@ -204,6 +211,7 @@ func (rs *remoteServer) stop() {
 		stopAd()
 	}
 	if srv != nil {
+		rs.a.diagf("REMOTE", "遥控服务已停止")
 		_ = srv.Close()
 	}
 }

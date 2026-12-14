@@ -3,8 +3,11 @@
 package main
 
 import (
+	"io"
 	"log"
+	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"desktop/core"
@@ -25,12 +28,43 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var migrateErr error
 	if oldDir, err := core.DataDir(oldAppName); err == nil {
 		if _, err := core.MigrateDataDir(oldDir, dataDir); err != nil {
-			log.Printf("迁移旧数据目录失败: %v", err)
+			migrateErr = err
 		}
 	}
+	var mirror io.Writer
+	if isTerminal(os.Stderr) {
+		mirror = os.Stderr
+	}
+	diag, err := openDiagLogger(dataDir, mirror)
+	if err != nil {
+		log.Printf("初始化诊断日志失败: %v", err)
+	} else {
+		defer diag.Close()
+		log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
+		log.SetOutput(diag)
+		if err := diag.installCrashOutput(); err != nil {
+			diag.printf("CRASH", "设置崩溃转储输出失败: %v", err)
+		}
+		crashSize, crashAt := diag.crashLogInfo()
+		if crashSize > 0 {
+			diag.printf("BOOT", "进程启动 go=%s %s/%s crash_log_bytes=%d crash_log_mtime=%s",
+				runtime.Version(), runtime.GOOS, runtime.GOARCH, crashSize, crashAt.Format(time.RFC3339))
+		} else {
+			diag.printf("BOOT", "进程启动 go=%s %s/%s crash_log_bytes=0",
+				runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		}
+	}
+	if migrateErr != nil {
+		log.Printf("迁移旧数据目录失败: %v", migrateErr)
+	}
 	a := newApp(filepath.Join(dataDir, "config.json"), core.PathsIn(dataDir))
+	a.diag = diag
+	for _, line := range a.log {
+		a.diagf("CONFIG", "%s", line)
+	}
 	thumbCacheDir = filepath.Join(dataDir, "thumbs") // 缩略图缓存（thumbcache.go）
 	thumbCacheAsync = true                           // 后台异步写盘，不阻塞首屏缩略图上屏
 	a.clearUndo()                                    // 上次打开时暂存的移出不再撤销
@@ -52,6 +86,7 @@ func main() {
 		a.remote.host = computerName()
 		a.remote.advertise = advertiseBonjour
 		a.version = mygo.App.Version()
+		a.diagf("START", "界面就绪 version=%s remote_enabled=%v pending=%d", a.versionLabel(), a.cfg.RemoteEnabled, len(a.pending))
 		a.pickDir = func(title string) string {
 			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent: win, Title: title, Message: title,
@@ -73,6 +108,7 @@ func main() {
 			return paths[0]
 		}
 		a.showErr = func(title, message string) {
+			a.diagf("ERROR", "%s: %s", title, message)
 			go mygo.Dialog.Error(title, message)
 		}
 		a.confirmDelete = func(detail string) (bool, bool) {
@@ -195,6 +231,8 @@ func main() {
 		setupTray(a)
 	})
 	if err := mygo.App.Run(); err != nil {
+		a.diagf("FATAL", "应用运行返回错误: %v", err)
 		log.Fatal(err)
 	}
+	a.diagf("EXIT", "应用主循环已结束")
 }

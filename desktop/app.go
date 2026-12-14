@@ -99,6 +99,7 @@ type app struct {
 	cfgPath string
 	paths   core.Paths
 	version string // 打包后的版本号（mygo.json 的 version）；开发运行和测试里为空
+	diag    *diagLogger // 持久化诊断与崩溃日志（main.go 初始化，测试为 nil）
 
 	// 导航与窗口框架
 	page               string
@@ -166,6 +167,14 @@ func newApp(cfgPath string, paths core.Paths) *app {
 	a.loadUIState()
 	a.remote = newRemoteServer(a, filepath.Join(filepath.Dir(cfgPath), "remote_devices.json"))
 	return a
+}
+
+// diagf 向持久化诊断日志（logs/app.log）写入一条记录；未初始化时静默跳过。
+func (a *app) diagf(tag, format string, args ...any) {
+	if a == nil || a.diag == nil {
+		return
+	}
+	a.diag.printf(tag, format, args...)
 }
 
 // setConfig 把配置载入界面状态。
