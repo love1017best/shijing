@@ -212,7 +212,15 @@ SRC_HASH=$(find . \( -name build -o -name build-sim -o -name DerivedData -o -nam
 	xargs -0 shasum -a 256 | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)
 HASH=$(printf '%s\n%s\n' "$SRC_HASH" "$EMB_FP" | shasum -a 256 | cut -d' ' -f1)
 if [[ -n "$EMB_EXP_LOCAL" ]]; then
-	printf 'iOS 构建：%.1f 秒（%s），签名有效期至 %s（%s）\n' $((EPOCHREALTIME - t0)) "${HASH[1,8]}" "$EMB_EXP_LOCAL" "$EMB_REM_TEXT"
+	if ((DO_REFRESH)) && [[ -n "${OLD_EXP_LOCAL:-}" ]]; then
+		if [[ "$EMB_EXP_LOCAL" != "$OLD_EXP_LOCAL" ]]; then
+			printf 'iOS 构建：%.1f 秒（%s），签名已续期：%s → %s（%s）\n' $((EPOCHREALTIME - t0)) "${HASH[1,8]}" "$OLD_EXP_LOCAL" "$EMB_EXP_LOCAL" "$EMB_REM_TEXT"
+		else
+			printf 'iOS 构建：%.1f 秒（%s），签名有效期未变化（仍至 %s，%s）\n' $((EPOCHREALTIME - t0)) "${HASH[1,8]}" "$EMB_EXP_LOCAL" "$EMB_REM_TEXT"
+		fi
+	else
+		printf 'iOS 构建：%.1f 秒（%s），签名有效期至 %s（%s）\n' $((EPOCHREALTIME - t0)) "${HASH[1,8]}" "$EMB_EXP_LOCAL" "$EMB_REM_TEXT"
+	fi
 else
 	printf 'iOS 构建：%.1f 秒（%s）\n' $((EPOCHREALTIME - t0)) "${HASH[1,8]}"
 fi

@@ -21,7 +21,16 @@
 
 在这个仓库里开发时使用 `desktop/scripts/install-local.sh`：它重新安装 Mac 端，并把 iOS 版安装到所有连接的 iPhone / iPad 上（见根目录 CLAUDE.md「两个会话并行开发」）。
 
-只给手机或平板安装（例如免费签名 7 天到期后续签）时，使用 `desktop/scripts/install-ios.sh`：
+一键续签免费签名并重新安装到已连接的手机或平板，运行 `desktop/scripts/renew-ios.sh`（内部复用 `install-ios.sh --refresh-signing`）：
+
+```bash
+desktop/scripts/renew-ios.sh                      # 一键续签并重装最新发布版到所有已连接的设备
+desktop/scripts/renew-ios.sh --device Pad         # 只重装名称含「Pad」的设备
+desktop/scripts/renew-ios.sh --current            # 用当前工作区代码续签并重装
+desktop/scripts/renew-ios.sh --status             # 只查看当前签名到期时间，不执行续签
+```
+
+平时只装机（不强制续签，剩余不足 2 天时自动刷新）也可以使用 `desktop/scripts/install-ios.sh`：
 
 ```bash
 desktop/scripts/install-ios.sh                    # GitHub 上最新发布的版本（签名不足 2 天自动刷新）

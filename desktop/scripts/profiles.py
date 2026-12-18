@@ -57,6 +57,16 @@ def iter_host_profiles(bundle_id):
                 yield path, appid, plist_data
 
 
+def format_remaining(rem_sec):
+    if rem_sec <= 0:
+        return "已过期"
+    if rem_sec < 3600:
+        return f"剩余 {max(1, rem_sec // 60)} 分钟"
+    if rem_sec < 48 * 3600:
+        return f"剩余 {rem_sec // 3600} 小时"
+    return f"剩余 {round(rem_sec / 86400)} 天"
+
+
 def cmd_inspect(bundle_id):
     by_app = {}
     file_count = 0
@@ -76,6 +86,25 @@ def cmd_inspect(bundle_id):
     rem_sec = int((earliest - now).total_seconds())
     exp_local = earliest.astimezone().strftime("%Y-%m-%d %H:%M")
     print(f"{len(by_app)}|{rem_sec}|{exp_local}|{file_count}")
+
+
+def cmd_status(bundle_id):
+    by_app = {}
+    for path, appid, plist_data in iter_host_profiles(bundle_id):
+        exp = plist_data.get("ExpirationDate")
+        if not isinstance(exp, datetime.datetime):
+            continue
+        by_app.setdefault(appid, []).append((normalize_utc(exp), path))
+
+    if not by_app:
+        print("当前本机没有缓存的拾景描述文件")
+        return
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    earliest = min(max(items, key=lambda item: item[0])[0] for items in by_app.values())
+    rem_sec = int((earliest - now).total_seconds())
+    exp_local = earliest.astimezone().strftime("%Y-%m-%d %H:%M")
+    print(f"当前免费签名有效期至 {exp_local}（{format_remaining(rem_sec)}，匹配 {len(by_app)} 个 App ID）")
 
 
 def cmd_backup_remove(bundle_id, backup_dir):
@@ -119,15 +148,7 @@ def cmd_inspect_embedded(app_path):
     earliest = min(exps)
     rem_sec = int((earliest - now).total_seconds())
     exp_local = earliest.astimezone().strftime("%Y-%m-%d %H:%M")
-    if rem_sec <= 0:
-        rem_text = "已过期"
-    elif rem_sec < 3600:
-        rem_text = f"剩余 {max(1, rem_sec // 60)} 分钟"
-    elif rem_sec < 48 * 3600:
-        rem_text = f"剩余 {rem_sec // 3600} 小时"
-    else:
-        rem_text = f"剩余 {round(rem_sec / 86400)} 天"
-    print(f"{exp_local}|{rem_text}|{fingerprint}")
+    print(f"{exp_local}|{format_remaining(rem_sec)}|{fingerprint}")
 
 
 def main(argv):
@@ -136,6 +157,8 @@ def main(argv):
     cmd = argv[1]
     if cmd == "inspect":
         cmd_inspect(argv[2])
+    elif cmd == "status":
+        cmd_status(argv[2])
     elif cmd == "backup-remove" and len(argv) >= 4:
         cmd_backup_remove(argv[2], argv[3])
     elif cmd == "inspect-embedded":
