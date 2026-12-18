@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: macOS Desktop (Go)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+
+      - name: Build (CGO_ENABLED=0) & MyGo vet
+        run: |
+          CGO_ENABLED=0 go build ./...
+          go tool mygo vet .
+
+      - name: Go tests (-race)
+        run: go test -race -count=1 ./...
+
+  ios:
+    name: iOS Remote (Swift)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Unit tests (iOS Simulator)
+        run: |
+          SIM_ID=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"]))
+          preferred = None
+          fallback = None
+          for rt, devs in data.get("devices", {}).items():
+              if "iOS" not in rt:
+                  continue
+              for d in devs:
+                  if not d.get("isAvailable"):
+                      continue
+                  name = d.get("name", "")
+                  if name == "iPhone Duo":
+                      preferred = d["udid"]
+                      break
+                  if fallback is None and "iPhone" in name:
+                      fallback = d["udid"]
+              if preferred:
+                  break
+          print(preferred or fallback or "")
+          PY
+          )
+          if [ -z "$SIM_ID" ]; then
+            echo "No available iOS Simulator found, falling back to generic build"
+            xcodebuild -project ShiJing.xcodeproj -scheme ShiJing \
+              -destination "generic/platform=iOS" -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO build
+          else
+            echo "Using simulator UDID: $SIM_ID"
+            xcodebuild -project ShiJing.xcodeproj -scheme ShiJing \
+              -destination "platform=iOS Simulator,id=$SIM_ID" -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO test
+          fi
+
+      - name: Release build check
+        run: |
+          xcodebuild -project ShiJing.xcodeproj -scheme ShiJing \
+            -configuration Release -destination "generic/platform=iOS" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

@@ -22,6 +22,7 @@ func mkfile(t *testing.T, dir, name, content string) (string, int64, time.Time) 
 }
 
 func TestRunPendingDeletesMatchingFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p, size, mod := mkfile(t, dir, "a.jpg", "hello")
 	res := RunPending([]PendingDelete{{Path: p, Size: size, ModTime: mod}}, nil)
@@ -35,6 +36,7 @@ func TestRunPendingDeletesMatchingFiles(t *testing.T) {
 
 // 排队时看到的是 A，执行时那个路径已经是别的文件了：不删。
 func TestRunPendingSkipsChangedFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p, size, _ := mkfile(t, dir, "a.jpg", "hello")
 	res := RunPending([]PendingDelete{{Path: p, Size: size, ModTime: time.Now().Add(-time.Hour)}}, nil)
@@ -48,6 +50,7 @@ func TestRunPendingSkipsChangedFile(t *testing.T) {
 
 // SMB / 网络卷重挂载后亚秒精度可能有舍入差异：1 秒以内视为未变化，>= 1 秒视为已改动。
 func TestFingerprintMatchSubsecondTolerance(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(1796000000, 500_000_000)
 	e := PendingDelete{Path: "/a.jpg", Size: 100, ModTime: base}
 	if !fingerprintMatch(e, 100, time.Unix(1796000000, 0)) {
@@ -63,6 +66,7 @@ func TestFingerprintMatchSubsecondTolerance(t *testing.T) {
 
 // 排队时没拿到指纹（全零）：只要求文件还在。
 func TestRunPendingWithoutFingerprint(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p, _, _ := mkfile(t, dir, "a.jpg", "hello")
 	res := RunPending([]PendingDelete{{Path: p}}, nil)
@@ -72,6 +76,7 @@ func TestRunPendingWithoutFingerprint(t *testing.T) {
 }
 
 func TestRunPendingWaitsForUnmounted(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p, size, mod := mkfile(t, dir, "a.jpg", "hello")
 	res := RunPending([]PendingDelete{{Path: p, Size: size, ModTime: mod}}, func(string) bool { return false })
@@ -85,6 +90,7 @@ func TestRunPendingWaitsForUnmounted(t *testing.T) {
 
 // 文件已经不在了、所在目录还在：当作删掉了；目录都没了：多半是卷断开，留着。
 func TestRunPendingMissingFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	res := RunPending([]PendingDelete{{Path: filepath.Join(dir, "gone.jpg")}}, nil)
 	if len(res.Gone) != 1 || len(res.Kept) != 0 {
@@ -99,6 +105,7 @@ func TestRunPendingMissingFile(t *testing.T) {
 }
 
 func TestPendingSaveLoad(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pending.json")
 	if got := LoadPending(path); got != nil {
 		t.Errorf("文件不存在时应当是空队列: %+v", got)
@@ -121,6 +128,7 @@ func TestPendingSaveLoad(t *testing.T) {
 }
 
 func TestRunPendingWithCancelSkipsCanceledEntry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p1, s1, m1 := mkfile(t, dir, "a.jpg", "one")
 	p2, s2, m2 := mkfile(t, dir, "b.jpg", "two")

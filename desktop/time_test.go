@@ -9,7 +9,8 @@ import (
 )
 
 func TestNextAutoRunUsesLastRunAcrossRestart(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.autoIdx = 1 // 6 小时
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
 	f.started = now
@@ -40,6 +41,7 @@ func TestNextAutoRunUsesLastRunAcrossRestart(t *testing.T) {
 }
 
 func TestDateFormattingCrossYearAndZeroUnixGuard(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
 	sameYear := time.Date(2026, 5, 3, 9, 8, 0, 0, time.Local)
 	lastYear := time.Date(2025, 12, 1, 9, 8, 0, 0, time.Local)
@@ -65,7 +67,7 @@ func TestDateFormattingCrossYearAndZeroUnixGuard(t *testing.T) {
 	}
 
 	// remoteSnapshot 中零值 last.at 与 pending.AddedAt 不得输出负数时间戳
-	f, _ := newFakeApp(t)
+	f := newHeadlessApp(t)
 	f.last = &runResult{}
 	f.pending = []core.PendingDelete{{Path: "/Volumes/NAS/a.jpg"}}
 	snap := f.remoteSnapshot()

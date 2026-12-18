@@ -13,7 +13,8 @@ import (
 // 日志达到 maxLogLines 并从头部裁掉时，即使新旧 a.log[0] 文本相同（空行/分隔线），
 // logFilter 也必须增量解析新追加的行并准确维护问题计数，不能静默漏显。
 func TestLogFilterAfterMaxLogLinesCollision(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	// 先塞满 maxLogLines：前 10 行全是相同的分隔线，后面混合 1 条错误和普通行
 	f.appendLog(strings.Repeat("────\n", 10) + "❌ 初始错误")
 	for len(f.log) < maxLogLines {
@@ -50,7 +51,8 @@ func TestLogFilterAfterMaxLogLinesCollision(t *testing.T) {
 
 // autosave 写盘持续失败时，在退避窗口内不得反复递增 cfgRev 或触发 60Hz 刷盘。
 func TestAutosaveFailureBackoffNoCfgRevStorm(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -86,7 +88,8 @@ func TestAutosaveFailureBackoffNoCfgRevStorm(t *testing.T) {
 // 从不删除原图的方案切到会删除原图的方案时，必须重置 skipConfirm；
 // 方案切换了壁纸文件夹时，必须清空旧目录的撤销栈。
 func TestApplyProfileResetsSkipConfirmAndClearsUndo(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	dirA := filepath.Join(t.TempDir(), "destA")
 	dirB := filepath.Join(t.TempDir(), "destB")
 
@@ -125,7 +128,8 @@ func TestApplyProfileResetsSkipConfirmAndClearsUndo(t *testing.T) {
 
 // 待删队列执行期间（pendingBusy），canRun / remoteBlocked / maybeAutoRun 必须避让，不能和 run.lock 撞锁。
 func TestPendingBusyBlocksCanRunAndAutoRun(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	dir := t.TempDir()
 	f.cfg.FilterAndSampleDirs = []string{dir}
 	f.cfg.DestDir = t.TempDir()
@@ -155,7 +159,8 @@ func TestPendingBusyBlocksCanRunAndAutoRun(t *testing.T) {
 }
 
 func TestHasDirNormalizesPaths(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Skip("no home dir")

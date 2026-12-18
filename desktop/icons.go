@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"image"
 	"image/png"
 
 	"github.com/egoist/mygo/ui"
@@ -61,13 +62,28 @@ var (
 //go:embed icon256.png
 var appIconPNG []byte
 
-// appIcon 是侧边栏顶部的应用图标，aboutIcon 是「关于」页的大图标（都由 icon256.png 缩小）。
-var appIcon, aboutIcon = appIconAt(96), appIconAt(256)
+// appIconImg96 / appIconImg256 缓存只读的缩放后 image.Image，由各 app 实例按需建独立的 ui.Bitmap，
+// 避免并行无窗口 UI 测试共享同一个 *ui.Bitmap 触发 MyGo mipmap 字段的并发写入。
+var appIconImg96, appIconImg256 = appIconImageAt(96), appIconImageAt(256)
 
-func appIconAt(width int) *ui.Bitmap {
+func appIconImageAt(width int) image.Image {
 	img, err := png.Decode(bytes.NewReader(appIconPNG))
 	if err != nil {
 		return nil
 	}
-	return ui.NewBitmap(shrink(img, width))
+	return shrink(img, width)
+}
+
+func (a *app) sidebarIcon() *ui.Bitmap {
+	if a.appIcon == nil && appIconImg96 != nil {
+		a.appIcon = ui.NewBitmap(appIconImg96)
+	}
+	return a.appIcon
+}
+
+func (a *app) aboutPageIcon() *ui.Bitmap {
+	if a.aboutIcon == nil && appIconImg256 != nil {
+		a.aboutIcon = ui.NewBitmap(appIconImg256)
+	}
+	return a.aboutIcon
 }

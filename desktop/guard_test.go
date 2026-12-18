@@ -6,6 +6,7 @@ import (
 )
 
 func TestInteractionGuards(t *testing.T) {
+	t.Parallel()
 	var a app
 	if a.isBusy() || !a.pipelineIdle() {
 		t.Fatal("初始状态应空闲")

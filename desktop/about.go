@@ -25,8 +25,8 @@ func (a *app) aboutPage(c *ui.Context) {
 	t := c.Theme()
 	// 顶部：大图标、名字、一句话介绍
 	ui.Column(c).AlignItems(ui.Center).Gap(10).Padding(28, 0, 6, 0).Children(func() {
-		if aboutIcon != nil {
-			ui.Image(c, aboutIcon).Size(96, 96).Label(appName + " 图标")
+		if icon := a.aboutPageIcon(); icon != nil {
+			ui.Image(c, icon).Size(96, 96).Label(appName + " 图标")
 		}
 		ui.Text(c, appName).FontSize(28).Bold()
 		muted(c, "从图库中随机选取一批风景图片，用作 macOS 壁纸。")

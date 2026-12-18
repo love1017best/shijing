@@ -49,6 +49,7 @@ func writeJPEGOrient(t *testing.T, path string, w, h, orient int, bo binary.Byte
 }
 
 func TestImageVerdictUsesExifOrientation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, c := range []struct {
 		name          string
@@ -73,6 +74,7 @@ func TestImageVerdictUsesExifOrientation(t *testing.T) {
 }
 
 func TestTiffOrientationBadInput(t *testing.T) {
+	t.Parallel()
 	for _, b := range [][]byte{nil, []byte("II"), []byte("XX\x2a\x00\x08\x00\x00\x00"), []byte("II\x2a\x00\xff\xff\x00\x00")} {
 		if o := tiffOrientation(b); o != 1 {
 			t.Errorf("坏数据应当作 1: %q → %d", b, o)
@@ -133,6 +135,7 @@ func TestSimulatedFilterNeverSamplesRejected(t *testing.T) {
 
 // JPEG 标记前的连续 0xFF 填充字节与大 TIFF（IFD 偏移超过 64KB）都能正确解析 EXIF 方向。
 func TestOrientationJPEGFillAndLargeTIFF(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// 1. JPEG 标记前插入多个 0xFF 填充字节，且 EXIF 方向为 6（右旋 90°）

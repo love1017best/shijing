@@ -10,7 +10,8 @@ import (
 )
 
 func TestWallFolderLabel(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.walls = wallpapers{sources: map[string]string{
 		"a-1.jpg": "/Volumes/Media0/图库/风景/山/a-1.jpg",
 		"a-2.jpg": "/Volumes/Media0/图库/人像/a-2.jpg",

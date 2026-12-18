@@ -10,6 +10,7 @@ import (
 // TestIOSCoreLogic 编译并运行 iOS 共享层核心纯逻辑单元测试（Models.swift / CoreLogic.swift）：
 // 覆盖离线队列去重与撤销恢复、离线图片缓存淘汰、小组件缓存池清理以及重连退避。
 func TestIOSCoreLogic(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("iOS 纯逻辑测试仅在 macOS 上运行")
 	}

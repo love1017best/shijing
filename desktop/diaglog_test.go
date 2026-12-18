@@ -9,6 +9,7 @@ import (
 )
 
 func TestAppDiagNilSafe(t *testing.T) {
+	t.Parallel()
 	var a app
 	a.diagf("TEST", "nil app.diag should be safe")
 }

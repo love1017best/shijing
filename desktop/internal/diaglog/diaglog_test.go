@@ -11,6 +11,7 @@ import (
 )
 
 func TestLoggerWriteRotateAndCrashOutput(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	var mirror bytes.Buffer
 
@@ -59,6 +60,7 @@ func TestLoggerWriteRotateAndCrashOutput(t *testing.T) {
 }
 
 func TestLoggerStartupRotatesOversizeCrashLog(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	logDir := Dir(dataDir)
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
@@ -85,6 +87,7 @@ func TestLoggerStartupRotatesOversizeCrashLog(t *testing.T) {
 }
 
 func TestLoggerConcurrentAndNilSafe(t *testing.T) {
+	t.Parallel()
 	var nilLogger *Logger
 	nilLogger.Printf("TEST", "noop")
 	if _, err := nilLogger.Write([]byte("abc")); err != nil {

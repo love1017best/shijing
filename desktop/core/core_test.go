@@ -45,6 +45,7 @@ func collect(lines *[]string) Logf {
 }
 
 func TestCheckImageResolution(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	cases := []struct {
 		name string
@@ -92,6 +93,7 @@ func TestCheckImageResolution(t *testing.T) {
 }
 
 func TestSortImagesDeletesAndLogs(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	data := t.TempDir()
 	good := filepath.Join(src, "a", "good.png")
@@ -119,6 +121,7 @@ func TestSortImagesDeletesAndLogs(t *testing.T) {
 }
 
 func TestSortImagesIncremental(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	paths := PathsIn(t.TempDir())
 	dir := filepath.Join(src, "set")
@@ -179,6 +182,7 @@ func TestSortImagesIncremental(t *testing.T) {
 }
 
 func TestCopySamplesNoImagesKeepsDest(t *testing.T) {
+	t.Parallel()
 	dest := t.TempDir()
 	keep := filepath.Join(dest, "old.png")
 	os.WriteFile(keep, []byte("x"), 0o644)
@@ -194,6 +198,7 @@ func TestCopySamplesNoImagesKeepsDest(t *testing.T) {
 
 // 叶子文件夹多于采样数时，不同的随机种子要覆盖到不同的文件夹。
 func TestSampleBalancedShuffle(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	for i := range 20 {
 		writePNG(t, filepath.Join(src, fmt.Sprintf("f%02d", i), "a.png"), 80, 40)
@@ -222,6 +227,7 @@ func TestSampleBalancedShuffle(t *testing.T) {
 }
 
 func TestCopySamplesBalancedFillsAndNames(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	dest := filepath.Join(t.TempDir(), "dest")
 	for i := range 3 {
@@ -258,6 +264,7 @@ func TestCopySamplesBalancedFillsAndNames(t *testing.T) {
 }
 
 func TestCopySamplesSymlinkAndFilterSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	filterSrc := filepath.Join(root, "filtered")
 	sampleOnly := filepath.Join(root, "fav")
@@ -289,6 +296,7 @@ func TestCopySamplesSymlinkAndFilterSources(t *testing.T) {
 }
 
 func TestArchiveHardLinkWithTranslation(t *testing.T) {
+	t.Parallel()
 	// smb/ 与 nfs/ 模拟同一份数据的两个挂载点：采样走 smb，归档链接换算到 nfs
 	root := t.TempDir()
 	smb := filepath.Join(root, "smb")
@@ -324,6 +332,7 @@ func TestArchiveHardLinkWithTranslation(t *testing.T) {
 }
 
 func TestTranslateSourceForArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	smb := filepath.Join(root, "smb")
 	os.MkdirAll(filepath.Join(smb, "x"), 0o755)
@@ -340,6 +349,7 @@ func TestTranslateSourceForArchive(t *testing.T) {
 }
 
 func TestGenerateFilenameConflicts(t *testing.T) {
+	t.Parallel()
 	dest := t.TempDir()
 	src := "/lib/set/a.png"
 	first := generateFilename(src, dest, nil)
@@ -353,6 +363,7 @@ func TestGenerateFilenameConflicts(t *testing.T) {
 }
 
 func TestLoadConfigMergesDefaults(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "config.json")
 	os.WriteFile(p, []byte(`{"sample_count": 12, "archive_enabled": true}`), 0o644)
 	cfg, err := LoadConfig(p)
@@ -399,6 +410,7 @@ func TestLoadConfigMergesDefaults(t *testing.T) {
 }
 
 func TestMigrateDataDir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	oldDir, newDir := filepath.Join(root, "old"), filepath.Join(root, "new")
 	if moved, err := MigrateDataDir(oldDir, newDir); moved || err != nil {
@@ -467,6 +479,7 @@ func TestRunPipelineEndToEnd(t *testing.T) {
 // 复制是并发的：同一批里两张"上层目录名-文件名"相同的图片必须分到不同的目标名，
 // 不能都看磁盘上还不存在而写到同一个文件。
 func TestCopySamplesSameNameInOneBatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	var sources []string
 	for _, lib := range []string{"libA", "libB", "libC"} {
@@ -487,6 +500,7 @@ func TestCopySamplesSameNameInOneBatch(t *testing.T) {
 
 // 分辨率检查改成并发后，扫描结果的顺序和过滤结果必须和串行时一致。
 func TestScanImagesKeepsOrderWithParallelChecks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	var want []string
 	for i := range 40 {
@@ -521,6 +535,7 @@ func TestScanImagesKeepsOrderWithParallelChecks(t *testing.T) {
 // 停止：筛选到一半停下时，没检查的文件夹不记入增量状态，壁纸目录原样保留；
 // 复制阶段停下时不再开始新的图片。
 func TestRunPipelineStop(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	lib := filepath.Join(root, "lib")
 	for _, d := range []string{"a", "b", "c"} {
@@ -583,6 +598,7 @@ func TestRunPipelineStop(t *testing.T) {
 
 // 并发读目录后回调顺序仍要和串行的先序遍历一致（采样、日志、增量状态都依赖这个顺序）。
 func TestWalkOrderMatchesSerial(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, p := range []string{"b/y/1.jpg", "b/x/2.jpg", "a/3.jpg", "a/z/q/4.jpg", "c/5.jpg", "6.jpg"} {
 		full := filepath.Join(root, p)
@@ -738,6 +754,7 @@ func TestPreferUnseenRotatesWholeLibrary(t *testing.T) {
 }
 
 func TestImageVerdictReasons(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, c := range []struct {
 		w, h   int
@@ -756,6 +773,7 @@ func TestImageVerdictReasons(t *testing.T) {
 }
 
 func TestReadDeleteLog(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "deleted.log")
 	os.WriteFile(p, []byte("2026-11-01 10:00:00\t(阈值 3840x2160)\t/old/a.jpg\n坏行\n"), 0o644)
 	LogDeletion(p, "/new/b.jpg", 3840, 2160, "竖屏 1080×1920")
@@ -789,6 +807,7 @@ func TestReadDeleteLog(t *testing.T) {
 }
 
 func TestSorterStateDirUnchangedNanoAndLegacy(t *testing.T) {
+	t.Parallel()
 	nano := int64(1796000000_123456789)
 	st := sorterState{
 		DirsNano: map[string]int64{"/new": nano},
@@ -810,6 +829,7 @@ func TestSorterStateDirUnchangedNanoAndLegacy(t *testing.T) {
 
 // 中途停止复制后，last_selection.json 应按本次实际复制成功的图重写，不能残留上一批映射。
 func TestCopySamplesCanceledUpdatesSelection(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	oldSrc := filepath.Join(root, "old", "cat")
 	newSrc := filepath.Join(root, "new", "cat")
@@ -860,6 +880,7 @@ func TestCopySamplesCanceledUpdatesSelection(t *testing.T) {
 
 // walk 跳过 NAS 噪声目录和 ._* 影子文件；全部图片都在非叶子目录时 BalanceFirst 仍可采样不清空目标目录。
 func TestWalkIgnoresNASNoiseAndNonLeafFallback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "lib")
 	dest := filepath.Join(root, "dest")
@@ -894,6 +915,7 @@ func TestWalkIgnoresNASNoiseAndNonLeafFallback(t *testing.T) {
 
 // 增量模式下先模拟运行记录 mtime，后续开启真删不能跳过仍含不合格图的目录。
 func TestSortImagesIncrementalDryRunThenDelete(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "lib")
 	stateFile := filepath.Join(root, "state.json")
@@ -925,6 +947,7 @@ func TestSortImagesIncrementalDryRunThenDelete(t *testing.T) {
 
 // 扫描阶段响应停止信号：立即中止遍历并返回 ErrCanceled，且不清空现有壁纸目录。
 func TestCopySamplesCancelsDuringScan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
 	dest := filepath.Join(root, "dest")
@@ -956,6 +979,7 @@ func TestCopySamplesCancelsDuringScan(t *testing.T) {
 
 // 平衡采样从非叶子目录补足时，叶子文件夹覆盖率日志不应超过 100%。
 func TestBalanceCoverageCountsOnlyLeafDirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "lib")
 	dest := filepath.Join(root, "dest")
@@ -979,6 +1003,7 @@ func TestBalanceCoverageCountsOnlyLeafDirs(t *testing.T) {
 
 // 大小写仅不同的同名目标在大小写不敏感文件系统上不得分配同一路径。
 func TestGenerateFilenameCaseInsensitiveDedup(t *testing.T) {
+	t.Parallel()
 	dest := t.TempDir()
 	taken := map[string]bool{}
 	a := generateFilename("/lib/A/Photos/01.jpg", dest, taken)
@@ -990,6 +1015,7 @@ func TestGenerateFilenameCaseInsensitiveDedup(t *testing.T) {
 
 // 非法归档子目录名（. / .. / 含路径分隔符）必须拒绝，不得清空归档父目录。
 func TestCopySamplesRejectsInvalidArchiveSubdir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "lib")
 	dest := filepath.Join(root, "dest")
@@ -1018,6 +1044,7 @@ func TestCopySamplesRejectsInvalidArchiveSubdir(t *testing.T) {
 
 // linkDir 含跨层级符号链接时，relSymlink 仍应生成可解析的有效相对软链接。
 func TestRelSymlinkAcrossSymlinkedDir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	realDest := filepath.Join(root, "a", "b", "dest")
 	if err := os.MkdirAll(realDest, 0o755); err != nil {
@@ -1041,6 +1068,7 @@ func TestRelSymlinkAcrossSymlinkedDir(t *testing.T) {
 
 // 「仅采样目录」启用增量缓存后，目录未变动时复用分辨率结果；文件变动或阈值变化时自动失效。
 func TestCopySamplesFilterCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "sample-only")
 	dest := filepath.Join(root, "dest")
@@ -1120,6 +1148,7 @@ func TestCopySamplesFilterCache(t *testing.T) {
 
 // 换一批时，新旧两批重合且内容未变的壁纸应原地保留，原图更新后则重新复制。
 func TestCopySamplesReuseExisting(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "lib")
 	dest := filepath.Join(root, "dest")
@@ -1199,6 +1228,7 @@ func TestCopySamplesReuseExisting(t *testing.T) {
 
 // 嵌套在「筛选 + 采样」目录里的「仅采样」子目录不得在筛选阶段被删原图，且不能被重复采样。
 func TestRunPipelineNestedSampleOnlyProtected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	lib := filepath.Join(root, "lib")
 	fav := filepath.Join(lib, "fav")
@@ -1242,6 +1272,7 @@ func TestRunPipelineNestedSampleOnlyProtected(t *testing.T) {
 
 // 同一目录同时出现在筛选和仅采样列表时，按仅采样处理（不删原图、不重复采样）。
 func TestRunPipelineSameDirInBothTreatedAsSampleOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	lib := filepath.Join(root, "lib")
 	dest := filepath.Join(root, "dest")
@@ -1276,6 +1307,7 @@ func TestRunPipelineSameDirInBothTreatedAsSampleOnly(t *testing.T) {
 }
 
 func TestRunPendingWithTimeoutNormalAndVolumeKey(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f1 := filepath.Join(dir, "a.jpg")
 	if err := os.WriteFile(f1, []byte("hello"), 0o644); err != nil {
@@ -1299,6 +1331,7 @@ func TestRunPendingWithTimeoutNormalAndVolumeKey(t *testing.T) {
 
 // 超过并发阈值（16 个文件）的单目录增量扫描应通过并行 lstat 准确聚合最新 mtime。
 func TestSortImagesIncrementalParallelLstatLargeDir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	lib := filepath.Join(root, "big")
 	stateFile := filepath.Join(root, "state.json")

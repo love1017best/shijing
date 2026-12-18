@@ -458,8 +458,8 @@ func (a *app) sidebar(c *ui.Context) {
 	t := c.Theme()
 	ui.Box(c).Height(a.sidebarTopSpace(c)).Shrink(0).DragWindow()
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 14, 14, 18).DragWindow().Children(func() {
-		if appIcon != nil {
-			ui.Image(c, appIcon).Size(34, 34)
+		if icon := a.sidebarIcon(); icon != nil {
+			ui.Image(c, icon).Size(34, 34)
 		}
 		ui.Column(c).Gap(1).Grow(1).Children(func() {
 			ui.Text(c, appName).FontSize(16).Bold()

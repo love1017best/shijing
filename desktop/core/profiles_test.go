@@ -8,6 +8,7 @@ import (
 )
 
 func TestConfigProfilesLifecycle(t *testing.T) {
+	t.Parallel()
 	cfg := Defaults()
 	cfg.FilterAndSampleDirs = []string{"/Volumes/Media0/风景"}
 	cfg.SampleOnlyDirs = []string{"/Volumes/Media0/精选"}
@@ -118,6 +119,7 @@ func TestConfigProfilesLifecycle(t *testing.T) {
 }
 
 func TestLoadConfigClearsOrphanActiveProfile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.json")
 	cfg := Defaults()
 	cfg.ActiveProfile = "已删掉的方案"

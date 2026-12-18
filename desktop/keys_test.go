@@ -8,6 +8,7 @@ import (
 )
 
 func TestComboRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, str, label string }{
 		{"Cmd+Shift+Backspace", "Cmd+Shift+Backspace", "⇧⌘⌫"},
 		{"shift+cmd+backspace", "Cmd+Shift+Backspace", "⇧⌘⌫"},
@@ -34,7 +35,8 @@ func TestComboRoundTrip(t *testing.T) {
 }
 
 func TestDefaultShortcutsDoNotClash(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	for _, act := range keyActions {
 		k, _ := f.combo(act.id)
 		if why := f.checkCombo(act.id, k); why != "" {
@@ -44,7 +46,8 @@ func TestDefaultShortcutsDoNotClash(t *testing.T) {
 }
 
 func TestCheckCombo(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	must := func(s string) keyCombo { k, _ := parseCombo(s); return k }
 	if why := f.checkCombo("next", must("E")); why == "" {
 		t.Error("E 已经分给了「用默认应用打开」，应拒绝")

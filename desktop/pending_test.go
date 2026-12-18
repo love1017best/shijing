@@ -143,7 +143,8 @@ func TestPendingBarCancel(t *testing.T) {
 
 // 后台 RunPending 执行期间取消旧项、新入队新项：applyPending 既不复活已取消项，也不覆盖新入队项。
 func TestPendingApplyMergesConcurrentChanges(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	a := core.PendingDelete{Path: "/Volumes/Media0/a.jpg", Wall: "a.jpg"}
 	b := core.PendingDelete{Path: "/Volumes/Media0/b.jpg", Wall: "b.jpg"}
 	c := core.PendingDelete{Path: "/Volumes/Media0/c.jpg", Wall: "c.jpg"}
@@ -199,7 +200,8 @@ func TestMountKeyNormalizationAndProbeDedup(t *testing.T) {
 
 // 图库目录仍处于探测中（mountUnknown）时，maybeProcessPending 不得提前启动后台待删。
 func TestPendingWaitsWhileCheckingMounts(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.cfg.FilterAndSampleDirs = []string{"/Volumes/Local/A", "/Volumes/NAS/B"}
 	f.mounts[mountKey("/Volumes/Local/A")] = mountOK
 	f.mounts[mountKey("/Volumes/NAS/B")] = mountUnknown
@@ -213,7 +215,8 @@ func TestPendingWaitsWhileCheckingMounts(t *testing.T) {
 
 // applyPending 仅含 Gone 时不提示「删除了 0 张」，含 Gone+Stale 时保留 Stale 警告。
 func TestApplyPendingGoneAndStaleToast(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	gone := core.PendingDelete{Path: "/Volumes/Media0/gone.jpg", Wall: "gone.jpg"}
 	stale := core.PendingDelete{Path: "/Volumes/Media0/stale.jpg", Wall: "stale.jpg"}
 

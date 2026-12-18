@@ -14,7 +14,8 @@ import (
 
 // 横幅轮播：按 all 的顺序往后换，太窄的跳过，轮回到 heroPath 时退回 hero；heroPath 本身不变（手机遥控按它）。
 func TestAdvanceHeroRotates(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	dir := t.TempDir()
 	write := func(name string, w int) string {
 		p := filepath.Join(dir, name)

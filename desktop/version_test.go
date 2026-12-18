@@ -12,6 +12,7 @@ import (
 // mygo.json 的 version = project.yml 和生成的 Xcode 工程里的 MARKETING_VERSION，
 // CURRENT_PROJECT_VERSION = 版本号的 Z。改版本号用 scripts/bump-version.sh。
 func TestVersionsInSync(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("mygo.json")
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestVersionsInSync(t *testing.T) {
 // TestNoTeamIDInProject 防止开发团队 ID 进公开仓库：在 Xcode 里选 Team 会把它写进工程文件，
 // 应该挪到 gitignore 的 ios/ShiJing/Local.xcconfig 再重新 xcodegen（见 ios/README.md）。
 func TestNoTeamIDInProject(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{"../ios/ShiJing.xcodeproj/project.pbxproj", "../ios/project.yml", "../ios/ShiJing/Signing.xcconfig"} {
 		raw, err := os.ReadFile(p)
 		if err != nil {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestWriteFileAtomic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "sub", "state.json")
 	if err := WriteFileAtomic(p, []byte("one"), 0o600); err != nil {
@@ -31,6 +32,7 @@ func TestWriteFileAtomic(t *testing.T) {
 }
 
 func TestBackupBadConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.json")
 	if BackupBadConfig(p) != "" {
@@ -55,6 +57,7 @@ func TestBackupBadConfig(t *testing.T) {
 }
 
 func TestRunPipelineLock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	paths := PathsIn(dir)
 	unlock, err := lockRun(paths.Lock)

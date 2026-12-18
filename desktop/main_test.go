@@ -30,7 +30,9 @@ type fakeApp struct {
 	release chan struct{} // 非 nil 时，假的流程会等它关闭才返回
 }
 
-func newFakeApp(t *testing.T) (*fakeApp, *ui.Tester) {
+// newHeadlessApp 构造不启动无窗口光栅化渲染器的测试 app，适用于不验证界面布局的纯逻辑测试，
+// 可安全配合 t.Parallel() 并发运行，避免无谓的软件渲染开销与 MyGo 全局字体图集竞争。
+func newHeadlessApp(t *testing.T) *fakeApp {
 	dir := t.TempDir()
 	f := &fakeApp{app: newApp(filepath.Join(dir, "config.json"), core.PathsIn(dir))}
 	f.update = func(fn func()) {
@@ -73,6 +75,11 @@ func newFakeApp(t *testing.T) (*fakeApp, *ui.Tester) {
 		}
 		return sum, f.runErr
 	}
+	return f
+}
+
+func newFakeApp(t *testing.T) (*fakeApp, *ui.Tester) {
+	f := newHeadlessApp(t)
 	return f, ui.NewTesterWith(f.view, 1040, 1100, ui.TesterOptions{})
 }
 
@@ -563,6 +570,7 @@ func TestLibraryContextMenu(t *testing.T) {
 }
 
 func TestCommonParent(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		dirs []string
 		want string
@@ -597,6 +605,7 @@ func TestAboutPage(t *testing.T) {
 }
 
 func TestParseLogLine(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		line   string
 		kind   logKind
@@ -695,6 +704,7 @@ func TestRunShowsDeletionsAndOverlap(t *testing.T) {
 }
 
 func TestOverlapPercent(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sel, rep int
 		want     string
@@ -706,6 +716,7 @@ func TestOverlapPercent(t *testing.T) {
 }
 
 func TestStripLayout(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		grid               ui.Rect
 		pageH, viewH       float32
@@ -726,7 +737,8 @@ func TestStripLayout(t *testing.T) {
 }
 
 func TestWallpaperActions(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	dir := t.TempDir()
 	wall, src := filepath.Join(dir, "wall", "s-a.jpg"), filepath.Join(dir, "lib", "s", "a.jpg")
 	for _, p := range []string{wall, src} {
@@ -828,6 +840,7 @@ func TestAutoRunSkipsDeletion(t *testing.T) {
 }
 
 func TestFitBoxKeepsImageRatio(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		iw, ih     int
 		maxW, maxH float32
@@ -846,7 +859,8 @@ func TestFitBoxKeepsImageRatio(t *testing.T) {
 }
 
 func TestLogFilterCache(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.appendLog("▶ 2026-11-09 18:58:24 开始运行\n⚠️ 出了点问题")
 	rows, problems := f.logFilter()
 	if len(rows) != 2 || problems != 1 {
@@ -888,7 +902,8 @@ func TestLogFilterCache(t *testing.T) {
 }
 
 func TestFinishDeleteOriginalGuardsStaleAndUndo(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	dir := t.TempDir()
 	wall := filepath.Join(dir, "same.jpg")
 	src := filepath.Join(dir, "nas-src.jpg")
@@ -943,7 +958,8 @@ func TestFinishDeleteOriginalGuardsStaleAndUndo(t *testing.T) {
 }
 
 func TestSampleOnlySourceRules(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.cfg.SampleOnlyDirs = []string{"/Volumes/Media0/Sample/", "/Volumes/Media0/Mixed/Keep", "/Volumes/Media0/Same"}
 	f.cfg.FilterAndSampleDirs = []string{"/Volumes/Media0/Mixed", "/Volumes/Media0/Sample/SortSub", "/Volumes/Media0/Same"}
 
@@ -1120,7 +1136,8 @@ func TestCollapsedSidebarHeaderUnoccluded(t *testing.T) {
 }
 
 func TestResultDetailIncludesExhaustedFoldersAndRotation(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.cfg.BalanceFirst = true
 	f.cfg.PreferUnseen = true
 	f.last = &runResult{

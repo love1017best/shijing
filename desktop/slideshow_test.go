@@ -134,6 +134,7 @@ func TestSlideshowAutoExitsOnRun(t *testing.T) {
 }
 
 func TestSlideshowOrderStepWaitAndFormatting(t *testing.T) {
+	t.Parallel()
 	// 格式化辅助
 	if got := slideIntervalLabel(5); got != "5秒" {
 		t.Fatalf("5秒标签错误: %q", got)
@@ -155,7 +156,7 @@ func TestSlideshowOrderStepWaitAndFormatting(t *testing.T) {
 		t.Fatalf("日期格式错误: %q", got)
 	}
 
-	f, _ := newFakeApp(t)
+	f := newHeadlessApp(t)
 	walls := []string{"/w/a.jpg", "/w/b.jpg", "/w/c.jpg", "/w/d.jpg"}
 	f.walls = wallpapers{dir: core.ExpandUser(f.cfg.DestDir), all: walls}
 	f.wallsLoadedGen = f.wallsGen
@@ -249,7 +250,8 @@ func TestSlideshowSkipsOccludedMainUI(t *testing.T) {
 }
 
 func TestSlideshowNextWakeSchedule(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.walls = wallpapers{
 		dir: core.ExpandUser(f.cfg.DestDir),
 		all: []string{"/w/a.jpg", "/w/b.jpg"},

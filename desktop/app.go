@@ -133,6 +133,8 @@ type app struct {
 	remoteUIState     // 手机遥控服务、配对弹层与快照指纹（remoteview.go）
 	pendingQueueState // 图库未连接时排队的原图删除（pending.go）
 	hostHooks         // main.go 注入的宿主回调
+	appIcon           *ui.Bitmap
+	aboutIcon         *ui.Bitmap
 }
 
 func newApp(cfgPath string, paths core.Paths) *app {

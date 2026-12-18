@@ -15,7 +15,8 @@ import (
 )
 
 func TestTrayStatusWithoutDirs(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	lines := f.trayStatus()
 	if len(lines) != 2 || lines[0] != "图库：未添加目录" || lines[1] != "上次运行：尚未运行" {
 		t.Fatalf("状态 = %v", lines)
@@ -23,7 +24,8 @@ func TestTrayStatusWithoutDirs(t *testing.T) {
 }
 
 func TestTrayStatusRunAndMounts(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.cfg.FilterAndSampleDirs = []string{"/Volumes/A", "/Volumes/B"}
 	f.cfg.DestDir = "/tmp/wall"
 	f.mounts["/Volumes/A"] = mountOK
@@ -59,7 +61,8 @@ func TestTrayStatusRunAndMounts(t *testing.T) {
 }
 
 func TestTrayStatusAutoRun(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	f.cfg.FilterAndSampleDirs = []string{"/Volumes/A"}
 	f.mounts["/Volumes/A"] = mountOK
 	if lines := f.trayStatus(); len(lines) != 2 {
@@ -73,7 +76,8 @@ func TestTrayStatusAutoRun(t *testing.T) {
 }
 
 func TestTrayItems(t *testing.T) {
-	f, _ := newFakeApp(t)
+	t.Parallel()
+	f := newHeadlessApp(t)
 	labels := func(items []*mygo.MenuItem) string {
 		out := make([]string, len(items))
 		for i, it := range items {
@@ -123,6 +127,7 @@ func TestTrayItems(t *testing.T) {
 }
 
 func TestTrayIconIsTemplatePNG(t *testing.T) {
+	t.Parallel()
 	data, err := trayIcon()
 	if err != nil {
 		t.Fatal(err)

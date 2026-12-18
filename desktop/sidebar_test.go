@@ -47,6 +47,7 @@ func TestLiquidGlassSidebarNavigationAndThemes(t *testing.T) {
 }
 
 func TestSidebarGlassThemeTranslucentStates(t *testing.T) {
+	t.Parallel()
 	for _, base := range []*ui.Theme{ui.LightTheme(), ui.DarkTheme()} {
 		gt := sidebarGlassTheme(base)
 		if gt.Radius != 10 {
@@ -97,6 +98,7 @@ func TestSidebarTopSpace(t *testing.T) {
 }
 
 func TestSupportsNativeLiquidGlassCallable(t *testing.T) {
+	t.Parallel()
 	got := supportsNativeLiquidGlass()
 	if runtime.GOOS != "darwin" && got {
 		t.Fatal("非 macOS 平台不应报告支持原生液态玻璃")

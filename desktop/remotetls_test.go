@@ -15,6 +15,7 @@ import (
 )
 
 func TestRemoteTLSPersistenceAndRotation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	rt1, err := loadOrCreateRemoteTLS(dir)
 	if err != nil {
