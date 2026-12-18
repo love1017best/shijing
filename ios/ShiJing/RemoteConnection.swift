@@ -15,6 +15,7 @@ final class RemoteConnection {
         var makeClient: () throws -> APIClient
         var onConnectionChange: (RemoteSession.Connection) -> Void
         var onCellularChange: (Bool) -> Void
+        var onConstrainedChange: (Bool) -> Void = { _ in }
         var onEvent: (RemoteState, Bool) -> Void
         var onUnpaired: (String) -> Void
         var onRelocated: (MacRelocator.ResolvedMac) -> Bool
@@ -29,6 +30,8 @@ final class RemoteConnection {
     private var networkDown = false
     /// 手机现在只有蜂窝网络（没有 Wi‑Fi、有线）
     private(set) var cellularOnly = false
+    /// 当前网络开启了系统低数据模式
+    private(set) var constrainedNetwork = false
     /// 是否已经收到过一次 pathMonitor 回调（冷启动时等首帧，避免抢先发起蜂窝连接）
     private var pathReady = false
     /// start() 调用时 pathMonitor 首帧尚未到达，首帧到位后再按真实网络状态决定是否连接
@@ -55,7 +58,10 @@ final class RemoteConnection {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let ok = path.status == .satisfied
             let cellular = OfflinePrefs.cellularOnly(path)
-            Task { @MainActor [weak self] in self?.networkChanged(ok, cellular: cellular) }
+            let constrained = path.isConstrained
+            Task { @MainActor [weak self] in
+                self?.networkChanged(ok, cellular: cellular, constrained: constrained)
+            }
         }
         pathMonitor.start(queue: .global(qos: .utility))
         offlineObserver = NotificationCenter.default.addObserver(
@@ -108,7 +114,7 @@ final class RemoteConnection {
     }
 
     /// 手机的网络状态变了：断了就立刻显示离线并停掉卡住的事件流；恢复后重新连。
-    private func networkChanged(_ ok: Bool, cellular: Bool) {
+    private func networkChanged(_ ok: Bool, cellular: Bool, constrained: Bool) {
         pathReady = true
         pathWaitTask?.cancel()
         pathWaitTask = nil
@@ -116,6 +122,10 @@ final class RemoteConnection {
         let prevDown = networkDown
         cellularOnly = cellular
         hooks.onCellularChange(cellular)
+        if constrainedNetwork != constrained {
+            constrainedNetwork = constrained
+            hooks.onConstrainedChange(constrained)
+        }
         if !ok {
             pendingStart = false
             networkDown = true

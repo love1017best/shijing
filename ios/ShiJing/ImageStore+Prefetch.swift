@@ -9,12 +9,25 @@ extension ImageStore {
         #if DEBUG
         if demo { return }
         #endif
+        lastPrefetchSession = session
         guard let client = try? session.client(), !session.walls.isEmpty else { return }
         let macID = session.macID.uuidString
         let wantOriginals = Self.originalsEnabled
         let batchKey = "\(macID)|\(session.wallsRev ?? "")|\(wantOriginals)|\(Self.cacheLimitBytes)"
         // 同一批次且设置未变且已完整存完时直接跳过，避免每次切回前台触发全盘目录扫描
         if !force, !prefetching, !prefetchPaused, completedPrefetchKey == batchKey {
+            prefetchDeferReason = nil
+            return
+        }
+        // 自动预取遵守系统低电量模式与低数据模式；用户手动点「补齐」或调整缓存设置（force: true）可覆盖执行
+        if let reason = PrefetchPolicy.autoDeferReason(
+            force: force,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            constrainedNetwork: session.constrainedNetwork
+        ) {
+            if prefetching, prefetchForced { return }
+            stopPrefetchTask()
+            prefetchDeferReason = reason
             return
         }
         task?.cancel()
@@ -23,6 +36,8 @@ extension ImageStore {
         completedPrefetchKey = nil
         prefetchPaused = false
         prefetchHitLimit = false
+        prefetchDeferReason = nil
+        prefetchForced = force
         let names = session.walls.map(\.name)
         let heroName = session.heroName
         // 进度按壁纸算：这一批多少张就是多少（缩略图、横幅很小，不算；大图和原图各自按该数量计数）
@@ -143,6 +158,7 @@ extension ImageStore {
             if g == gen, !Task.isCancelled {
                 if !hitLimit && !hadFailure { completedPrefetchKey = batchKey }
                 prefetching = false
+                prefetchForced = false
             }
         }
     }
@@ -153,12 +169,63 @@ extension ImageStore {
         task = nil
         gen &+= 1
         prefetching = false
+        prefetchForced = false
+    }
+
+    /// 系统低电量模式切换时同步自动预取：开启时中止进行中的自动预取（不打断手动「补齐」），关闭时若会话在线且未手动暂停则自动恢复。
+    func handlePowerStateChange(isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) {
+        if isLowPower {
+            if prefetching, !prefetchForced {
+                stopPrefetchTask()
+                prefetchDeferReason = .lowPower
+            } else if !prefetching, !prefetchPaused, !prefetchHitLimit, completedPrefetchKey == nil, lastPrefetchSession != nil {
+                prefetchDeferReason = .lowPower
+            }
+            return
+        }
+        if prefetchDeferReason == .lowPower {
+            prefetchDeferReason = nil
+            if let session = lastPrefetchSession,
+               session.connection == .live,
+               !session.offline,
+               !session.walls.isEmpty,
+               !prefetching,
+               !prefetchPaused {
+                prefetch(session)
+            }
+        }
+    }
+
+    /// 网络低数据模式（`NWPath.isConstrained`）切换时同步自动预取：进入受限网络时暂停自动预取，解除后若在线则自动恢复。
+    func handleConstrainedNetworkChange(_ constrained: Bool, for session: RemoteSession) {
+        lastPrefetchSession = session
+        if constrained {
+            let reason: PrefetchDeferReason = ProcessInfo.processInfo.isLowPowerModeEnabled ? .lowPower : .lowData
+            if prefetching, !prefetchForced {
+                stopPrefetchTask()
+                prefetchDeferReason = reason
+            } else if !prefetching, !prefetchPaused, !prefetchHitLimit, completedPrefetchKey == nil, prefetchDeferReason == nil {
+                prefetchDeferReason = reason
+            }
+            return
+        }
+        if prefetchDeferReason == .lowData {
+            prefetchDeferReason = nil
+            if session.connection == .live,
+               !session.offline,
+               !session.walls.isEmpty,
+               !prefetching,
+               !prefetchPaused {
+                prefetch(session)
+            }
+        }
     }
 
     /// 暂停后台缓存（设置页）。再点「补齐」会重新排队，已经存下的会跳过。
     func pausePrefetch() {
         stopPrefetchTask()
         completedPrefetchKey = nil
+        prefetchDeferReason = nil
         prefetchPaused = true
     }
 
@@ -179,6 +246,7 @@ extension ImageStore {
     func cancelPrefetch() {
         stopPrefetchTask()
         prefetchHitLimit = false
+        prefetchDeferReason = nil
     }
 
     /// 换了一批：先停掉下载中的任务（别让属于上一批的图写进来），由调用方接着 `keepOnly`。

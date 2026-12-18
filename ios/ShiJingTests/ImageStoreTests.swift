@@ -64,7 +64,40 @@ final class ImageStoreTests: XCTestCase {
         ImageStore.shared.clear(macID: macID)
         await ImageStore.shared.waitForClear()
         XCTAssertFalse(ImageStore.shared.prefetchPaused)
+        XCTAssertNil(ImageStore.shared.prefetchDeferReason)
         XCTAssertFalse(ImageStore.onDisk(macID, "only.jpg", .thumb))
+    }
+
+    func testPrefetchDeferredUnderConstrainedNetworkAndLowPower() async {
+        let mac = TestFixtures.makeMac()
+        let session = RemoteSession(mac: mac, store: MacStore())
+        session.walls = [TestFixtures.makeWall("a.jpg")]
+        session.wallsRev = "rev-1"
+        session.constrainedNetwork = true
+
+        ImageStore.shared.cancelPrefetch()
+        ImageStore.shared.prefetch(session, force: false)
+        XCTAssertFalse(ImageStore.shared.prefetching)
+        XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .lowData)
+
+        // 切入低电量时更新暂缓原因为 .lowPower；暂停与取消均清空暂缓状态
+        ImageStore.shared.handlePowerStateChange(isLowPower: true)
+        XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .lowPower)
+
+        ImageStore.shared.handlePowerStateChange(isLowPower: false)
+        XCTAssertNil(ImageStore.shared.prefetchDeferReason)
+
+        ImageStore.shared.handleConstrainedNetworkChange(true, for: session)
+        XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .lowData)
+
+        ImageStore.shared.pausePrefetch()
+        XCTAssertNil(ImageStore.shared.prefetchDeferReason)
+        XCTAssertTrue(ImageStore.shared.prefetchPaused)
+
+        ImageStore.shared.clear(macID: mac.id.uuidString)
+        await ImageStore.shared.waitForClear()
+        XCTAssertFalse(ImageStore.shared.prefetchPaused)
+        XCTAssertNil(ImageStore.shared.prefetchDeferReason)
     }
 
     func testBlurredBackdropProducesValidImage() {

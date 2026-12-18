@@ -499,3 +499,34 @@ enum PreviewGestureLogic {
         return ZoomSettle(scale: s, offset: o, didReset: false)
     }
 }
+
+/// 自动后台缓存被暂缓的原因（用户手动点「补齐」可覆盖）。
+enum PrefetchDeferReason: Equatable, Sendable {
+    /// 设备处于低电量模式
+    case lowPower
+    /// 当前网络开启了系统低数据模式（`NWPath.isConstrained`）
+    case lowData
+
+    var statusText: String {
+        switch self {
+        case .lowPower: "低电量模式下已暂停自动缓存"
+        case .lowData: "低数据模式下已暂停自动缓存"
+        }
+    }
+}
+
+/// 后台离线预取的省电与省流判定。
+enum PrefetchPolicy {
+    /// 判断本次后台缓存是否应自动暂缓：
+    /// `force == true`（用户手动点「补齐」或调整缓存设置）始终放行；否则优先感知低电量模式，其次低数据模式。
+    static func autoDeferReason(
+        force: Bool,
+        lowPower: Bool,
+        constrainedNetwork: Bool
+    ) -> PrefetchDeferReason? {
+        guard !force else { return nil }
+        if lowPower { return .lowPower }
+        if constrainedNetwork { return .lowData }
+        return nil
+    }
+}

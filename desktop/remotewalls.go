@@ -11,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"container/list"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -23,15 +24,153 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"desktop/internal/imagedec"
 )
 
 const (
-	remoteThumbWidth    = thumbWidth // 和桌面缩略图同宽，直接命中磁盘缓存
-	remoteImageWidth    = 2732       // 大图宽度：覆盖 iPhone Duo 内屏（2853 像素宽）的绝大部分，离线缓存也按这个宽度存
-	remoteDecodeWorkers = 2
+	remoteThumbWidth           = thumbWidth // 和桌面缩略图同宽，直接命中磁盘缓存
+	remoteImageWidth           = 2732       // 大图宽度：覆盖 iPhone Duo 内屏（2853 像素宽）的绝大部分，离线缓存也按这个宽度存
+	remoteDecodeWorkers        = 2
+	remoteImageCacheMaxEntries = 24
+	remoteImageCacheMaxBytes   = 16 << 20 // 2732w 大图进程内 LRU 上限（16 MB）
 )
+
+type remoteImageCacheEntry struct {
+	key  string
+	path string
+	data []byte
+}
+
+// remoteImageLRU 为 /image 2732w 大图接口提供轻量有界内存 LRU 缓存：
+// 避免多台设备（如 iPhone 与 iPad）同时翻看或后台缓存同一批壁纸时重复编码，换批或壁纸移出时自动清理。
+type remoteImageLRU struct {
+	mu         sync.Mutex
+	maxEntries int
+	maxBytes   int
+	bytes      int
+	ll         *list.List
+	items      map[string]*list.Element
+}
+
+func newRemoteImageLRU(maxEntries, maxBytes int) *remoteImageLRU {
+	return &remoteImageLRU{
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+		ll:         list.New(),
+		items:      map[string]*list.Element{},
+	}
+}
+
+func (c *remoteImageLRU) get(key string) ([]byte, bool) {
+	if c == nil || key == "" {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.items[key]
+	if !ok {
+		return nil, false
+	}
+	c.ll.MoveToFront(el)
+	return el.Value.(*remoteImageCacheEntry).data, true
+}
+
+func (c *remoteImageLRU) put(key, path string, data []byte) {
+	if c == nil || key == "" || len(data) == 0 || len(data) > c.maxBytes || c.maxEntries <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		ent := el.Value.(*remoteImageCacheEntry)
+		c.bytes -= len(ent.data)
+		ent.path = path
+		ent.data = data
+		c.bytes += len(data)
+		c.ll.MoveToFront(el)
+	} else {
+		ent := &remoteImageCacheEntry{key: key, path: path, data: data}
+		el := c.ll.PushFront(ent)
+		c.items[key] = el
+		c.bytes += len(data)
+	}
+	for c.ll.Len() > c.maxEntries || c.bytes > c.maxBytes {
+		back := c.ll.Back()
+		if back == nil {
+			break
+		}
+		c.removeElementLocked(back)
+	}
+}
+
+// retainPaths 只保留仍在当前批次（paths 的值集合）中的缓存条目，换批或壁纸被移出时立即释放内存。
+func (c *remoteImageLRU) retainPaths(paths map[string]string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.items) == 0 {
+		return
+	}
+	if len(paths) == 0 {
+		c.clearLocked()
+		return
+	}
+	valid := make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		valid[p] = struct{}{}
+	}
+	for el := c.ll.Front(); el != nil; {
+		next := el.Next()
+		ent := el.Value.(*remoteImageCacheEntry)
+		if _, ok := valid[ent.path]; !ok {
+			c.removeElementLocked(el)
+		}
+		el = next
+	}
+}
+
+func (c *remoteImageLRU) clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clearLocked()
+}
+
+func (c *remoteImageLRU) clearLocked() {
+	c.ll.Init()
+	clear(c.items)
+	c.bytes = 0
+}
+
+func (c *remoteImageLRU) removeElementLocked(el *list.Element) {
+	ent := el.Value.(*remoteImageCacheEntry)
+	c.ll.Remove(el)
+	delete(c.items, ent.key)
+	c.bytes -= len(ent.data)
+}
+
+func (c *remoteImageLRU) stats() (entries, totalBytes int) {
+	if c == nil {
+		return 0, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ll.Len(), c.bytes
+}
+
+func remoteImageMemKey(path string, width int) string {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s:%d:%d", width, path, fi.Size(), fi.ModTime().UnixNano())
+}
 
 // remoteWall 是发给手机的一张壁纸。
 type remoteWall struct {
@@ -147,6 +286,9 @@ func (rs *remoteServer) publishWalls(rev string, w *wallpapers, isSampleOnly fun
 	rs.mu.Lock()
 	rs.walls = s
 	rs.mu.Unlock()
+	if rs.imageCache != nil {
+		rs.imageCache.retainPaths(s.paths)
+	}
 }
 
 func (rs *remoteServer) wallsNow() wallsSnapshot {
@@ -201,8 +343,15 @@ func serveCachedJPEG(w http.ResponseWriter, file string) bool {
 	return true
 }
 
+func writeJPEGResponse(w http.ResponseWriter, data []byte) {
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+}
+
 // handleWallImage 返回缩小后的 JPEG。文件名带进缓存键，同一张图在手机上缓存住就不用再要。
-// 命中磁盘缓存直接流式发送原 JPEG，不经过二次编解码，也不占用解码信号量；
+// 命中磁盘缓存直接流式发送原 JPEG，大图命中进程内 LRU 直接零延迟返回，均不占用解码信号量；
 // 未命中时按 (width, path) 单飞去重，多设备同时请求同一张图只解码编码一次。
 func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, _ string) {
@@ -213,9 +362,16 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 			return
 		}
 		var cacheFile string
+		var memKey string
 		if cached {
 			cacheFile = thumbCacheFile(path, width)
 			if serveCachedJPEG(w, cacheFile) {
+				return
+			}
+		} else if rs.imageCache != nil {
+			memKey = remoteImageMemKey(path, width)
+			if data, hit := rs.imageCache.get(memKey); hit {
+				writeJPEGResponse(w, data)
 				return
 			}
 		}
@@ -319,6 +475,9 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 				if !ok {
 					return
 				}
+				if !cached && memKey != "" && rs.imageCache != nil {
+					rs.imageCache.put(memKey, path, data)
+				}
 				// 测试模式（thumbCacheAsync=false）在响应返回前落盘，保持确定性；生产模式由上面的 defer 异步写盘
 				if !thumbCacheAsync && len(cacheData) > 0 && cached && cacheFile != "" {
 					writeThumbCacheBytes(cacheFile, cacheData)
@@ -338,10 +497,7 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 			writeErr(w, http.StatusUnprocessableEntity, "无法读取这张图片")
 			return
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "private, max-age=86400")
-		w.Header().Set("Content-Length", strconv.Itoa(len(fl.data)))
-		_, _ = w.Write(fl.data)
+		writeJPEGResponse(w, fl.data)
 	}
 }
 

@@ -308,6 +308,14 @@ private func testPreviewGestureLogic() throws {
     try expect(!settled.didReset && settled.scale == 5 && settled.offset.width == 800 && settled.offset.height == -350, "缩放归位限幅与边界夹紧错误：\(settled)")
 }
 
+private func testPrefetchPolicy() throws {
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: false) == nil, "正常状态不应暂缓")
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: false) == .lowPower, "低电量应暂缓为 .lowPower")
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: true) == .lowData, "低数据应暂缓为 .lowData")
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: true) == .lowPower, "低电量应优先于低数据")
+    try expect(PrefetchPolicy.autoDeferReason(force: true, lowPower: true, constrainedNetwork: true) == nil, "手动 force 应覆盖自动暂缓")
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -320,6 +328,7 @@ struct IOSLogicTestMain {
             try testSlideshowLogic()
             try testLocalJSONCodecAndZeroDates()
             try testPreviewGestureLogic()
+            try testPrefetchPolicy()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

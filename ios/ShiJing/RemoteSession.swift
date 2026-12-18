@@ -70,6 +70,8 @@ final class RemoteSession {
     var snapshotAt: Date?
     /// 手机现在只有蜂窝网络（没有 Wi‑Fi、有线）
     var cellularOnly = false
+    /// 当前网络处于系统低数据模式（`NWPath.isConstrained`）
+    var constrainedNetwork = false
 
     @ObservationIgnored private let store: MacStore
     @ObservationIgnored private var conn: RemoteConnection!
@@ -142,6 +144,9 @@ final class RemoteSession {
             },
             onCellularChange: { [weak self] cellular in
                 self?.cellularOnly = cellular
+            },
+            onConstrainedChange: { [weak self] constrained in
+                self?.handleConstrainedChange(constrained)
             },
             onEvent: { [weak self] state, isFirst in
                 self?.handleStreamEvent(state, isFirst: isFirst)
@@ -340,6 +345,12 @@ final class RemoteSession {
             if let fp = resolved.tlsFingerprint { mac.tlsFingerprint = fp }
         }
         return changed
+    }
+
+    /// 网络低数据模式切换：更新当前会话标记并同步自动后台缓存的暂缓/恢复状态。
+    private func handleConstrainedChange(_ constrained: Bool) {
+        constrainedNetwork = constrained
+        ImageStore.shared.handleConstrainedNetworkChange(constrained, for: self)
     }
 
     /// 令牌失效（401）：切到未配对状态，并立刻停掉事件流和后台图片预取。

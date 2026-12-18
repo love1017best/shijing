@@ -48,6 +48,10 @@ final class ImageStore {
     @ObservationIgnored var clearGen: UInt64 = 0
     /// 演示模式（Debug）：不请求网络，按文件名画一张渐变图
     @ObservationIgnored var demo = false
+    /// 本轮预取是否由用户手动点「补齐」或调整缓存设置触发：进行中不因系统切低电量/低数据而被自动打断
+    @ObservationIgnored var prefetchForced = false
+    /// 最近一次触发预取的会话，供系统关闭低电量模式时自动恢复预取
+    @ObservationIgnored weak var lastPrefetchSession: RemoteSession?
 
     // 后台缓存的状态（设置页显示）
     var prefetching = false
@@ -61,6 +65,8 @@ final class ImageStore {
     var prefetchHitLimit = false
     /// 用户手动暂停了
     var prefetchPaused = false
+    /// 因系统低电量模式或低数据模式自动暂缓的原因（用户手动点「补齐」可覆盖）
+    var prefetchDeferReason: PrefetchDeferReason?
 
     /// 缓存上限（GB），存在手机上，和电脑上的设置无关
     nonisolated static let cacheLimitKey = "offlineCacheLimitGB"
@@ -94,6 +100,13 @@ final class ImageStore {
             Task { @MainActor in self?.purgeLargeMemoryCache() }
         }
         #endif
+        NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handlePowerStateChange() }
+        }
         // 清理旧版本（v0.4.20 及以前）平铺在 images/ 根目录的缓存文件，
         // 以及此前异常退出可能留在 tmp/originals/ 的过期临时原图；
         // 挂到 clearTask 上让首次统计磁盘占用和后台缓存都等它删完再量。

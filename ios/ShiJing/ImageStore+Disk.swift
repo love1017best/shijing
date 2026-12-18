@@ -166,6 +166,7 @@ extension ImageStore {
         stopPrefetchTask()
         prefetchPaused = false
         prefetchHitLimit = false
+        prefetchDeferReason = nil
         prefetchDone = 0
         prefetchTotal = 0
         prefetchOriginalDone = 0

@@ -562,4 +562,16 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(capped.offset.width, 800, accuracy: 0.001)
         XCTAssertEqual(capped.offset.height, -350, accuracy: 0.001)
     }
+
+    func testPrefetchPolicyDeferReason() {
+        XCTAssertNil(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: false))
+        XCTAssertEqual(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: false), .lowPower)
+        XCTAssertEqual(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: true), .lowData)
+        // 低电量优先级高于低数据模式
+        XCTAssertEqual(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: true), .lowPower)
+        // 用户手动点「补齐」（force: true）始终覆盖自动暂缓
+        XCTAssertNil(PrefetchPolicy.autoDeferReason(force: true, lowPower: true, constrainedNetwork: true))
+        XCTAssertEqual(PrefetchDeferReason.lowPower.statusText, "低电量模式下已暂停自动缓存")
+        XCTAssertEqual(PrefetchDeferReason.lowData.statusText, "低数据模式下已暂停自动缓存")
+    }
 }

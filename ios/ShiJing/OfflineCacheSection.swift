@@ -220,6 +220,7 @@ private struct OfflinePrefetchStatusRow: View {
         }
         if store.prefetchHitLimit { return "已达缓存上限，其余图片未缓存" }
         if store.prefetchPaused { return "已暂停" }
+        if missing, let reason = store.prefetchDeferReason { return reason.statusText }
         if missing { return "尚未缓存完" }
         return "全部存好了"
     }

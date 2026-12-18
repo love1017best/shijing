@@ -90,7 +90,8 @@ type remoteServer struct {
 	decodeSem     chan struct{} // 限制同时解码的大图张数
 	imgFlightsMu  sync.Mutex
 	imgFlights    map[string]*imgFlight
-	mainTimeout   time.Duration // onMain 等待主线程的超时（默认 mainThreadMax，测试可缩短）
+	imageCache    *remoteImageLRU // 2732w 大图有界内存缓存，供多设备复用、换批自动失效
+	mainTimeout   time.Duration   // onMain 等待主线程的超时（默认 mainThreadMax，测试可缩短）
 	deletionsMu   sync.Mutex
 	deletionsETag string
 	deletionsBody []byte
@@ -111,6 +112,7 @@ func newRemoteServer(a *app, file string) *remoteServer {
 		pairLockUntil: map[string]time.Time{},
 		now:           time.Now,
 		decodeSem:     make(chan struct{}, remoteDecodeWorkers),
+		imageCache:    newRemoteImageLRU(remoteImageCacheMaxEntries, remoteImageCacheMaxBytes),
 		subs:          map[chan struct{}]struct{}{},
 		listen: func() (net.Listener, error) {
 			ln, err := net.Listen("tcp", fmt.Sprintf(":%d", remotePort))
@@ -236,6 +238,9 @@ func (rs *remoteServer) stop() {
 	rs.mu.Unlock()
 	if stopAd != nil {
 		stopAd()
+	}
+	if rs.imageCache != nil {
+		rs.imageCache.clear()
 	}
 	if srv != nil {
 		rs.a.diagf("REMOTE", "遥控服务已停止")

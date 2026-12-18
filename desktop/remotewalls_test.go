@@ -255,3 +255,98 @@ func TestRemoteWallpaperSampleOnlyCannotDelete(t *testing.T) {
 		t.Fatalf("切回筛选并采样后不应再有 sample_only: %v", second)
 	}
 }
+
+func TestRemoteImageLRU(t *testing.T) {
+	t.Parallel()
+	c := newRemoteImageLRU(2, 10)
+
+	c.put("k1", "/p/1.jpg", []byte("1234"))
+	c.put("k2", "/p/2.jpg", []byte("5678"))
+	if n, b := c.stats(); n != 2 || b != 8 {
+		t.Fatalf("初始统计应为 (2, 8)，实际 (%d, %d)", n, b)
+	}
+	// 访问 k1 使其成为最近使用，放入 k3 后应淘汰 k2
+	if got, ok := c.get("k1"); !ok || string(got) != "1234" {
+		t.Fatalf("应命中 k1: ok=%v got=%q", ok, got)
+	}
+	c.put("k3", "/p/3.jpg", []byte("9012"))
+	if _, ok := c.get("k2"); ok {
+		t.Fatal("k2 应已被 LRU 逐出")
+	}
+	if _, ok := c.get("k1"); !ok {
+		t.Fatal("k1 应仍保留")
+	}
+	// 字节上限逐出：放入 7 字节，1+3 原有 8 字节，放进后需逐出最旧条目保证总字节 <= 10
+	c.put("k4", "/p/4.jpg", []byte("abcdefg"))
+	if n, b := c.stats(); n > 2 || b > 10 {
+		t.Fatalf("超限未正确逐出: entries=%d bytes=%d", n, b)
+	}
+	// 单条超过 maxBytes 不缓存
+	c.put("huge", "/p/huge.jpg", make([]byte, 11))
+	if _, ok := c.get("huge"); ok {
+		t.Fatal("超过上限的单条数据不应进入缓存")
+	}
+	// retainPaths 清理已不在当前批次里的路径
+	c.retainPaths(map[string]string{"4.jpg": "/p/4.jpg"})
+	if n, _ := c.stats(); n != 1 {
+		t.Fatalf("retainPaths 后应仅留 1 条，实际 %d", n)
+	}
+	if _, ok := c.get("k4"); !ok {
+		t.Fatal("当前批次中的 k4 应保留")
+	}
+	c.retainPaths(nil)
+	if n, b := c.stats(); n != 0 || b != 0 {
+		t.Fatalf("空批次应清空缓存: (%d, %d)", n, b)
+	}
+}
+
+func TestRemoteWallpaperImageMemoryCache(t *testing.T) {
+	h := newRemoteHarness(t)
+	withWalls(t, h)
+	tok := h.pair(t, "iPhone")
+
+	getImage := func(name string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.base+"/api/wallpapers/"+name+"/image", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, b
+	}
+
+	resp1, body1 := getImage("c.jpg")
+	if resp1.StatusCode != 200 || len(body1) == 0 {
+		t.Fatalf("首次请求大图失败: %d len=%d", resp1.StatusCode, len(body1))
+	}
+	if n, b := h.remote.imageCache.stats(); n != 1 || b != len(body1) {
+		t.Fatalf("首次请求后大图应进入内存 LRU: entries=%d bytes=%d want=%d", n, b, len(body1))
+	}
+
+	// 占满全部 decodeSem 槽位，第二次请求若走编码路径必定阻塞超时；命中内存缓存则应立即返回相同内容
+	for range cap(h.remote.decodeSem) {
+		h.remote.decodeSem <- struct{}{}
+	}
+	defer func() {
+		for range cap(h.remote.decodeSem) {
+			<-h.remote.decodeSem
+		}
+	}()
+
+	resp2, body2 := getImage("c.jpg")
+	if resp2.StatusCode != 200 || string(body2) != string(body1) {
+		t.Fatalf("第二次请求应直接命中内存 LRU 且内容一致: code=%d len=%d", resp2.StatusCode, len(body2))
+	}
+
+	// 移出 c.jpg 后，publishWalls 应自动清理其在内存 LRU 中的缓存
+	code, _ := h.do(t, "POST", "/api/wallpapers/c.jpg/remove", tok, map[string]bool{})
+	if code != 200 {
+		t.Fatalf("移出 c.jpg 失败: %d", code)
+	}
+	if n, _ := h.remote.imageCache.stats(); n != 0 {
+		t.Fatalf("移出壁纸后其大图内存缓存应自动清理，实际残留 %d 条", n)
+	}
+}
