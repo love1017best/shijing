@@ -10,6 +10,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -26,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -447,6 +449,83 @@ func (rs *remoteServer) handler() http.Handler {
 	return mux
 }
 
+const gzipMinBytes = 1024
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		return w
+	},
+}
+
+// acceptsGzip 检查客户端请求头是否接受 gzip 编码（排除显式 q=0）。
+func acceptsGzip(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	ae := r.Header.Get("Accept-Encoding")
+	if ae == "" {
+		return false
+	}
+	for _, part := range strings.Split(ae, ",") {
+		part = strings.TrimSpace(part)
+		name, params, hasParams := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		if hasParams {
+			for _, p := range strings.Split(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+					if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q <= 0 {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// writeRawJSON 写出已序列化好的 JSON 字节；负载达到阈值且客户端支持 gzip 时自动压缩。
+func writeRawJSON(w http.ResponseWriter, r *http.Request, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if len(body) >= gzipMinBytes && acceptsGzip(r) {
+		var buf bytes.Buffer
+		gz := gzipWriterPool.Get().(*gzip.Writer)
+		gz.Reset(&buf)
+		_, wErr := gz.Write(body)
+		cErr := gz.Close()
+		gz.Reset(io.Discard)
+		gzipWriterPool.Put(gz)
+		if wErr == nil && cErr == nil && buf.Len() < len(body) {
+			w.Header().Add("Vary", "Accept-Encoding")
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+			w.WriteHeader(status)
+			_, _ = w.Write(buf.Bytes())
+			return
+		}
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// writeJSONBytesWithETag 为只读 JSON 响应生成内容 ETag，命中 If-None-Match 时返回 304，否则按需 gzip 输出。
+func writeJSONBytesWithETag(w http.ResponseWriter, r *http.Request, body []byte) {
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "no-cache")
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeRawJSON(w, r, http.StatusOK, body)
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -505,7 +584,7 @@ func (rs *remoteServer) handleInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rs *remoteServer) handleState(w http.ResponseWriter, r *http.Request, _ string) {
-	rs.writeSnapshot(w)
+	writeRawJSON(w, r, http.StatusOK, rs.snapshot())
 }
 
 // handleEvents 是 SSE 事件流：连上先发一次当前状态，之后状态变了就发，空闲时定期发注释行保活。

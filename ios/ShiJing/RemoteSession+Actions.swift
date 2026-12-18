@@ -280,9 +280,19 @@ extension RemoteSession {
         await recordsCache.refresh(macID: macID.uuidString, client: client)
     }
 
+    /// 拉取运行日志：命中服务端 ETag（304）时直接复用本地缓存。
+    func fetchLog(_ client: APIClient) async throws -> [String] {
+        try await recordsCache.fetchLog(macID: macID.uuidString, client: client)
+    }
+
     /// 拉取删除记录：命中服务端 ETag（304）时直接复用本地缓存，避免重复传整份日志。
     func fetchDeletions(_ client: APIClient) async throws -> DeletionList {
         try await recordsCache.fetchDeletions(macID: macID.uuidString, client: client)
+    }
+
+    /// 拉取「不再选」名单：命中服务端 ETag（304）时直接复用本地缓存。
+    func fetchExcluded(_ client: APIClient) async throws -> [ExcludedItem] {
+        try await recordsCache.fetchExcluded(macID: macID.uuidString, client: client)
     }
 
     /// 把当前状态和壁纸列表写到磁盘（离线时显示的上次样子）。运行中状态推得很密，最多 5 秒写一次；

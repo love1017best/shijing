@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"desktop/internal/imagedec"
 )
 
 const (
@@ -174,9 +176,7 @@ func (rs *remoteServer) handleWalls(w http.ResponseWriter, r *http.Request, _ st
 		}
 	}
 	if len(s.jsonBody) > 0 {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(s.jsonBody)
+		writeRawJSON(w, r, http.StatusOK, s.jsonBody)
 		return
 	}
 	list := s.list
@@ -296,6 +296,14 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 							data, ok = b, true
 							return
 						}
+					}
+					if raw, encoded := imagedec.SystemEncodeJPEG(path, width, thumbJPEGQuality); encoded && len(raw) > 0 {
+						if canceled() {
+							return
+						}
+						data, ok = raw, true
+						cacheData = data
+						return
 					}
 					var out image.Image = loadScaled(path, width)
 					if out == nil || canceled() {

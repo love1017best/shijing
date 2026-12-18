@@ -276,7 +276,7 @@ struct LogView: View {
     private func load() async {
         let r = await loadRecord(session, .log,
                                  offlineNote: "暂无本地缓存，连接电脑后自动同步。") {
-            try await $0.log()
+            try await session.fetchLog($0)
         }
         lines = r.value
         syncedAt = r.syncedAt
@@ -606,7 +606,7 @@ struct ExcludedView: View {
     private func load() async {
         let r = await loadRecord(session, .excluded,
                                  offlineNote: "暂无本地缓存，连接电脑后自动同步。") {
-            try await $0.excluded()
+            try await session.fetchExcluded($0)
         }
         items = r.value
         syncedAt = r.syncedAt

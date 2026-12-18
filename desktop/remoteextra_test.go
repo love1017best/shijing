@@ -1,7 +1,9 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -389,6 +391,122 @@ func TestRemoteExcludedAddExpandsTilde(t *testing.T) {
 	}
 	if len(h.cfg.Excluded) != 1 || h.cfg.Excluded[0] != abs {
 		t.Fatalf("应当展开 ~ 并去重为 %q，实际 = %q", abs, h.cfg.Excluded)
+	}
+}
+
+// 验证大 JSON 响应支持 gzip 压缩，且 /api/log 与 /api/excluded 支持 ETag / 304。
+func TestRemoteGzipAndRecordETags(t *testing.T) {
+	h := newRemoteHarness(t)
+	tok := h.pair(t, "iPhone")
+
+	// 制造超过 gzipMinBytes（1024B）的日志与不再选名单
+	for i := range 60 {
+		h.appendLog(fmt.Sprintf("运行日志条目 #%03d：用于验证 gzip 压缩和条件缓存行为", i))
+		h.cfg.Excluded = append(h.cfg.Excluded, fmt.Sprintf("/Volumes/Media0/Collection/IMG_%04d.jpg", i))
+	}
+
+	rawClient := &http.Client{
+		Transport: &http.Transport{DisableCompression: true},
+		Timeout:   5 * time.Second,
+	}
+	get := func(path, etag, acceptEnc string) (*http.Response, []byte) {
+		t.Helper()
+		type res struct {
+			resp *http.Response
+			body []byte
+			err  error
+		}
+		done := make(chan res, 1)
+		go func() {
+			req, _ := http.NewRequest("GET", h.base+path, nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			if etag != "" {
+				req.Header.Set("If-None-Match", etag)
+			}
+			if acceptEnc != "" {
+				req.Header.Set("Accept-Encoding", acceptEnc)
+			}
+			resp, err := rawClient.Do(req)
+			if err != nil {
+				done <- res{err: err}
+				return
+			}
+			defer resp.Body.Close()
+			var reader io.Reader = resp.Body
+			if resp.Header.Get("Content-Encoding") == "gzip" {
+				gz, err := gzip.NewReader(resp.Body)
+				if err != nil {
+					done <- res{err: err}
+					return
+				}
+				defer gz.Close()
+				reader = gz
+			}
+			b, err := io.ReadAll(reader)
+			done <- res{resp: resp, body: b, err: err}
+		}()
+		var out res
+		h.settle(t, h.tt, func() bool {
+			select {
+			case out = <-done:
+				return true
+			default:
+				return false
+			}
+		})
+		if out.err != nil {
+			t.Fatalf("GET %s: %v", path, out.err)
+		}
+		return out.resp, out.body
+	}
+
+	// 1. /api/log：大响应触发 gzip，携带相同 ETag 返回 304，追加日志后 ETag 变化返回 200
+	respLog, bodyLog := get("/api/log", "", "gzip")
+	if respLog.StatusCode != 200 || respLog.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("/api/log 应返回 200 + gzip，实际 status=%d enc=%q", respLog.StatusCode, respLog.Header.Get("Content-Encoding"))
+	}
+	var logPayload struct {
+		Lines []string `json:"lines"`
+	}
+	if err := json.Unmarshal(bodyLog, &logPayload); err != nil || len(logPayload.Lines) < 60 {
+		t.Fatalf("解压后日志解析失败: err=%v len=%d", err, len(logPayload.Lines))
+	}
+	logETag := respLog.Header.Get("ETag")
+	if logETag == "" {
+		t.Fatal("/api/log 缺少 ETag")
+	}
+	respLog304, _ := get("/api/log", logETag, "gzip")
+	if respLog304.StatusCode != http.StatusNotModified {
+		t.Fatalf("相同 ETag 请求 /api/log 应返回 304，实际 %d", respLog304.StatusCode)
+	}
+	h.appendLog("新追加的一行日志")
+	respLog200, _ := get("/api/log", logETag, "gzip")
+	if respLog200.StatusCode != 200 || respLog200.Header.Get("ETag") == logETag {
+		t.Fatalf("日志变更后应返回 200 且 ETag 更新，实际 status=%d etag=%q", respLog200.StatusCode, respLog200.Header.Get("ETag"))
+	}
+
+	// 2. /api/excluded：大响应触发 gzip，带 ETag 返回 304，且 q=0 时不压缩
+	respEx, bodyEx := get("/api/excluded", "", "gzip")
+	if respEx.StatusCode != 200 || respEx.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("/api/excluded 应返回 200 + gzip，实际 status=%d enc=%q", respEx.StatusCode, respEx.Header.Get("Content-Encoding"))
+	}
+	var exPayload struct {
+		Items []remoteExcluded `json:"items"`
+	}
+	if err := json.Unmarshal(bodyEx, &exPayload); err != nil || len(exPayload.Items) != 60 {
+		t.Fatalf("解压后不再选解析失败: err=%v len=%d", err, len(exPayload.Items))
+	}
+	exETag := respEx.Header.Get("ETag")
+	if exETag == "" {
+		t.Fatal("/api/excluded 缺少 ETag")
+	}
+	respEx304, _ := get("/api/excluded", exETag, "gzip")
+	if respEx304.StatusCode != http.StatusNotModified {
+		t.Fatalf("相同 ETag 请求 /api/excluded 应返回 304，实际 %d", respEx304.StatusCode)
+	}
+	respNoGz, _ := get("/api/excluded", "", "gzip;q=0")
+	if respNoGz.StatusCode != 200 || respNoGz.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("gzip;q=0 不应压缩，实际 status=%d enc=%q", respNoGz.StatusCode, respNoGz.Header.Get("Content-Encoding"))
 	}
 }
 

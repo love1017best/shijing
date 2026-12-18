@@ -200,7 +200,7 @@ func onOff(v bool) string {
 	return "：关闭"
 }
 
-// handleLog 给最近的运行日志（和电脑上「日志」里看到的一样，按行）。
+// handleLog 给最近的运行日志（和电脑上「日志」里看到的一样，按行），支持 ETag 条件请求与 gzip 压缩。
 func (rs *remoteServer) handleLog(w http.ResponseWriter, r *http.Request, _ string) {
 	var lines []string
 	if !rs.onMainOrFail(w, func() {
@@ -211,7 +211,13 @@ func (rs *remoteServer) handleLog(w http.ResponseWriter, r *http.Request, _ stri
 	if lines == nil {
 		lines = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+	body, err := json.Marshal(map[string]any{"lines": lines})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "序列化日志失败")
+		return
+	}
+	body = append(body, '\n')
+	writeJSONBytesWithETag(w, r, body)
 }
 
 // handleUndo 撤销最近一次移出（电脑上 ⌘Z 的同一个操作）。
@@ -264,7 +270,13 @@ func (rs *remoteServer) handleExcluded(w http.ResponseWriter, r *http.Request, _
 	}) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+	body, err := json.Marshal(map[string]any{"items": list})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "序列化名单失败")
+		return
+	}
+	body = append(body, '\n')
+	writeJSONBytesWithETag(w, r, body)
 }
 
 // handleExcludedAdd 把原图加进「不再选」名单：手机离线时点了「不再选它」，
@@ -374,9 +386,7 @@ func (rs *remoteServer) handleDeletions(w http.ResponseWriter, r *http.Request, 
 	if rs.deletionsETag == etag && rs.deletionsBody != nil {
 		body := rs.deletionsBody
 		rs.deletionsMu.Unlock()
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body)
+		writeRawJSON(w, r, http.StatusOK, body)
 		return
 	}
 	rs.deletionsMu.Unlock()
@@ -399,9 +409,7 @@ func (rs *remoteServer) handleDeletions(w http.ResponseWriter, r *http.Request, 
 	rs.deletionsBody = body
 	rs.deletionsMu.Unlock()
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	writeRawJSON(w, r, http.StatusOK, body)
 }
 
 // handleWallOriginal 给壁纸文件夹里这张图的原文件（手机上分享、存到相册用）。

@@ -17,55 +17,10 @@ import (
 // 失败返回 nil，调用方退回纯 Go 解码。
 func SystemDecode(path string, width int) image.Image {
 	io := loadImageIO()
-	if io == nil || path == "" {
+	if io == nil || path == "" || width <= 0 {
 		return nil
 	}
-	p := []byte(path)
-	url := io.urlCreate(0, &p[0], len(p), false)
-	if url == 0 {
-		return nil
-	}
-	src := io.srcCreate(url, 0)
-	io.release(url)
-	if src == 0 {
-		return nil
-	}
-	defer io.release(src)
-
-	var pw, ph, orient int32 = 0, 0, 1
-	if props := io.copyProps(src, 0, 0); props != 0 {
-		io.number(props, io.kWidth, &pw)
-		io.number(props, io.kHeight, &ph)
-		io.number(props, io.kOrient, &orient)
-		io.release(props)
-	}
-	if pw <= 0 || ph <= 0 {
-		return nil
-	}
-	if orient >= 5 { // 转 90° 的方向：宽高互换
-		pw, ph = ph, pw
-	}
-	// ThumbnailMaxPixelSize 限的是长边：按目标宽度换算成长边；不放大
-	maxPix := int32(width)
-	if ph > pw {
-		maxPix = int32(int64(width) * int64(ph) / int64(pw))
-	}
-	if int32(width) >= pw {
-		maxPix = max(pw, ph)
-	}
-	num := io.numCreate(0, cfNumberSInt32, unsafe.Pointer(&maxPix))
-	if num == 0 {
-		return nil
-	}
-	defer io.safeRelease(num)
-	keys := [4]uintptr{io.kAlways, io.kTransform, io.kMaxSize, io.kCacheNow}
-	vals := [4]uintptr{io.kTrue, io.kTrue, num, io.kTrue}
-	opts := io.dictCreate(0, unsafe.Pointer(&keys[0]), unsafe.Pointer(&vals[0]), 4, io.keyCallBacks, io.valCallBacks)
-	if opts == 0 {
-		return nil
-	}
-	img := io.thumb(src, 0, opts)
-	io.safeRelease(opts)
+	img := io.loadThumbnailCGImage(path, width)
 	if img == 0 {
 		return nil
 	}
@@ -90,8 +45,119 @@ func SystemDecode(path string, width int) image.Image {
 	return out
 }
 
+// SystemEncodeJPEG 用 macOS ImageIO 直接完成「按宽度缩放 + 按 EXIF 转正 + 硬件 JPEG 编码」，
+// 省去中间 RGBA 内存分配与纯 Go 软编开销。失败返回 nil, false，由调用方退回纯 Go 路径。
+func SystemEncodeJPEG(path string, width, quality int) ([]byte, bool) {
+	io := loadImageIO()
+	if io == nil || path == "" || width <= 0 || io.destCreate == nil || io.utiJPEG == 0 {
+		return nil, false
+	}
+	img := io.loadThumbnailCGImage(path, width)
+	if img == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(img)
+
+	data := io.dataCreateMutable(0, 0)
+	if data == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(data)
+
+	dest := io.destCreate(data, io.utiJPEG, 1, 0)
+	if dest == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(dest)
+
+	if quality < 1 {
+		quality = 1
+	} else if quality > 100 {
+		quality = 100
+	}
+	q := float64(quality) / 100.0
+	var props uintptr
+	if qNum := io.numCreate(0, cfNumberFloat64, unsafe.Pointer(&q)); qNum != 0 {
+		keys := [1]uintptr{io.kLossyQuality}
+		vals := [1]uintptr{qNum}
+		props = io.dictCreate(0, unsafe.Pointer(&keys[0]), unsafe.Pointer(&vals[0]), 1, io.keyCallBacks, io.valCallBacks)
+		io.safeRelease(qNum)
+	}
+	if props != 0 {
+		defer io.safeRelease(props)
+	}
+
+	io.destAddImage(dest, img, props)
+	if !io.destFinalize(dest) {
+		return nil, false
+	}
+	n := io.dataGetLength(data)
+	if n <= 0 {
+		return nil, false
+	}
+	raw := io.dataGetBytePtr(data)
+	if raw == 0 {
+		return nil, false
+	}
+	out := make([]byte, n)
+	copy(out, unsafe.Slice((*byte)(ptr(raw)), n))
+	return out, true
+}
+
+func (io *imageIO) loadThumbnailCGImage(path string, width int) uintptr {
+	p := []byte(path)
+	url := io.urlCreate(0, &p[0], len(p), false)
+	if url == 0 {
+		return 0
+	}
+	src := io.srcCreate(url, 0)
+	io.release(url)
+	if src == 0 {
+		return 0
+	}
+	defer io.release(src)
+
+	var pw, ph, orient int32 = 0, 0, 1
+	if props := io.copyProps(src, 0, 0); props != 0 {
+		io.number(props, io.kWidth, &pw)
+		io.number(props, io.kHeight, &ph)
+		io.number(props, io.kOrient, &orient)
+		io.release(props)
+	}
+	if pw <= 0 || ph <= 0 {
+		return 0
+	}
+	if orient >= 5 { // 转 90° 的方向：宽高互换
+		pw, ph = ph, pw
+	}
+	// ThumbnailMaxPixelSize 限的是长边：按目标宽度换算成长边；不放大
+	maxPix := int32(width)
+	if ph > pw {
+		maxPix = int32(int64(width) * int64(ph) / int64(pw))
+	}
+	if int32(width) >= pw {
+		maxPix = max(pw, ph)
+	}
+	num := io.numCreate(0, cfNumberSInt32, unsafe.Pointer(&maxPix))
+	if num == 0 {
+		return 0
+	}
+	defer io.safeRelease(num)
+	keys := [4]uintptr{io.kAlways, io.kTransform, io.kMaxSize, io.kCacheNow}
+	vals := [4]uintptr{io.kTrue, io.kTrue, num, io.kTrue}
+	opts := io.dictCreate(0, unsafe.Pointer(&keys[0]), unsafe.Pointer(&vals[0]), 4, io.keyCallBacks, io.valCallBacks)
+	if opts == 0 {
+		return 0
+	}
+	img := io.thumb(src, 0, opts)
+	io.safeRelease(opts)
+	return img
+}
+
 const (
 	cfNumberSInt32                = 3
+	cfNumberFloat64               = 6
+	cfStringEncodingUTF8          = 0x08000100
 	cgImageAlphaPremultipliedLast = 1
 	cgBitmapByteOrder32Big        = 4 << 12
 )
@@ -99,24 +165,31 @@ const (
 type cgRect struct{ X, Y, W, H float64 }
 
 type imageIO struct {
-	urlCreate  func(alloc uintptr, buf *byte, n int, isDir bool) uintptr
-	srcCreate  func(url, opts uintptr) uintptr
-	copyProps  func(src uintptr, i int, opts uintptr) uintptr
-	dictGet    func(d, key uintptr) uintptr
-	numGet     func(n uintptr, typ int, out unsafe.Pointer) bool
-	numCreate  func(alloc uintptr, typ int, v unsafe.Pointer) uintptr
-	dictCreate func(alloc uintptr, keys, vals unsafe.Pointer, n int, kcb, vcb uintptr) uintptr
-	thumb      func(src uintptr, i int, opts uintptr) uintptr
-	release    func(uintptr)
-	imgW, imgH func(uintptr) uint
-	csCreate   func(name uintptr) uintptr
-	ctxCreate  func(data uintptr, w, h, bpc, bpr uint, cs uintptr, info uint32) uintptr
-	draw       func(ctx uintptr, r cgRect, img uintptr)
+	urlCreate         func(alloc uintptr, buf *byte, n int, isDir bool) uintptr
+	srcCreate         func(url, opts uintptr) uintptr
+	copyProps         func(src uintptr, i int, opts uintptr) uintptr
+	dictGet           func(d, key uintptr) uintptr
+	numGet            func(n uintptr, typ int, out unsafe.Pointer) bool
+	numCreate         func(alloc uintptr, typ int, v unsafe.Pointer) uintptr
+	dictCreate        func(alloc uintptr, keys, vals unsafe.Pointer, n int, kcb, vcb uintptr) uintptr
+	thumb             func(src uintptr, i int, opts uintptr) uintptr
+	release           func(uintptr)
+	imgW, imgH        func(uintptr) uint
+	csCreate          func(name uintptr) uintptr
+	ctxCreate         func(data uintptr, w, h, bpc, bpr uint, cs uintptr, info uint32) uintptr
+	draw              func(ctx uintptr, r cgRect, img uintptr)
+	strCreateBytes    func(alloc uintptr, bytes *byte, numBytes int, enc uint32, isExternal bool) uintptr
+	dataCreateMutable func(alloc uintptr, cap int) uintptr
+	dataGetLength     func(data uintptr) int
+	dataGetBytePtr    func(data uintptr) uintptr
+	destCreate        func(data, uti uintptr, count uint, opts uintptr) uintptr
+	destAddImage      func(dest, img, props uintptr)
+	destFinalize      func(dest uintptr) bool
 
 	kWidth, kHeight, kOrient                 uintptr
 	kAlways, kTransform, kMaxSize, kCacheNow uintptr
-	kTrue, kSRGB                             uintptr
-	srgbCS                                   uintptr // 进程级复用的 sRGB CGColorSpaceRef
+	kTrue, kSRGB, kLossyQuality              uintptr
+	srgbCS, utiJPEG                          uintptr // 进程级复用的 sRGB CGColorSpaceRef 与 "public.jpeg" CFStringRef
 	keyCallBacks, valCallBacks               uintptr
 }
 
@@ -186,6 +259,13 @@ func loadImageIO() *imageIO {
 		purego.RegisterLibFunc(&io.csCreate, cg, "CGColorSpaceCreateWithName")
 		purego.RegisterLibFunc(&io.ctxCreate, cg, "CGBitmapContextCreate")
 		purego.RegisterLibFunc(&io.draw, cg, "CGContextDrawImage")
+		purego.RegisterLibFunc(&io.strCreateBytes, cf, "CFStringCreateWithBytes")
+		purego.RegisterLibFunc(&io.dataCreateMutable, cf, "CFDataCreateMutable")
+		purego.RegisterLibFunc(&io.dataGetLength, cf, "CFDataGetLength")
+		purego.RegisterLibFunc(&io.dataGetBytePtr, cf, "CFDataGetBytePtr")
+		purego.RegisterLibFunc(&io.destCreate, iio, "CGImageDestinationCreateWithData")
+		purego.RegisterLibFunc(&io.destAddImage, iio, "CGImageDestinationAddImage")
+		purego.RegisterLibFunc(&io.destFinalize, iio, "CGImageDestinationFinalize")
 		io.kWidth = constant(iio, "kCGImagePropertyPixelWidth")
 		io.kHeight = constant(iio, "kCGImagePropertyPixelHeight")
 		io.kOrient = constant(iio, "kCGImagePropertyOrientation")
@@ -193,12 +273,15 @@ func loadImageIO() *imageIO {
 		io.kTransform = constant(iio, "kCGImageSourceCreateThumbnailWithTransform")
 		io.kMaxSize = constant(iio, "kCGImageSourceThumbnailMaxPixelSize")
 		io.kCacheNow = constant(iio, "kCGImageSourceShouldCacheImmediately")
+		io.kLossyQuality = constant(iio, "kCGImageDestinationLossyCompressionQuality")
 		io.kTrue = constant(cf, "kCFBooleanTrue")
 		io.kSRGB = constant(cg, "kCGColorSpaceSRGB")
 		io.srgbCS = io.csCreate(io.kSRGB)
 		if io.srgbCS == 0 {
 			panic("sRGB color space unavailable")
 		}
+		jpegUTI := []byte("public.jpeg")
+		io.utiJPEG = io.strCreateBytes(0, &jpegUTI[0], len(jpegUTI), cfStringEncodingUTF8, false)
 		io.keyCallBacks = addr(cf, "kCFTypeDictionaryKeyCallBacks")
 		io.valCallBacks = addr(cf, "kCFTypeDictionaryValueCallBacks")
 		imageIOLib = io

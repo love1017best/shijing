@@ -208,9 +208,19 @@ private func runLiveMode() async throws {
     let origData = try Data(contentsOf: origURL)
     try check(origURL.lastPathComponent == "风景-a.jpg" && origData.count > 100 && origData[0] == 0xFF && origData[1] == 0xD8, "downloadOriginal 异常")
 
-    // 5. 运行日志
+    // 5. 运行日志与 ETag / 304 条件请求
     let lines = try await client.log()
     try check(lines.contains { $0.contains("契约测试日志行") }, "log 未包含预期日志: \(lines)")
+    let logCond1 = try unwrap(try await client.log(ifNoneMatch: nil), "首次日志条件请求不应为 304")
+    let logETag = try unwrap(logCond1.etag, "日志响应缺少 ETag")
+    let logCond2 = try await client.log(ifNoneMatch: logETag)
+    try check(logCond2 == nil, "日志携带相同 ETag 应返回 304")
+
+    // 5b. 不再选名单 ETag / 304 条件请求
+    let exCond1 = try unwrap(try await client.excluded(ifNoneMatch: nil), "首次不再选条件请求不应为 304")
+    let exETag = try unwrap(exCond1.etag, "不再选响应缺少 ETag")
+    let exCond2 = try await client.excluded(ifNoneMatch: exETag)
+    try check(exCond2 == nil, "不再选携带相同 ETag 应返回 304")
 
     // 6. 删除记录与 ETag / 304 条件请求
     let delList = try await client.deletions()

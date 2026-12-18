@@ -311,10 +311,19 @@ struct APIClient: Sendable {
         return try await send(request("POST", "api/profiles/switch", body: body, timeout: run ? 20 : 15), as: RemoteState.self)
     }
 
+    private struct LogR: Decodable { var lines: [String] }
+
     /// 电脑上的运行日志（最近 400 行）。
     func log() async throws -> [String] {
-        struct R: Decodable { var lines: [String] }
-        return try await send(request("GET", "api/log"), as: R.self).lines
+        try await send(request("GET", "api/log"), as: LogR.self).lines
+    }
+
+    /// 条件获取运行日志：服务端日志未变时返回 304（结果为 nil）。
+    func log(ifNoneMatch etag: String?) async throws -> (lines: [String], etag: String?)? {
+        guard let res = try await sendConditional("api/log", ifNoneMatch: etag, as: LogR.self) else {
+            return nil
+        }
+        return (res.value.lines, res.etag)
     }
 
     /// 撤销最近一次移出（和电脑上 ⌘Z 是同一个撤销栈）。
@@ -326,6 +335,14 @@ struct APIClient: Sendable {
 
     func excluded() async throws -> [ExcludedItem] {
         try await send(request("GET", "api/excluded"), as: ExcludedR.self).items
+    }
+
+    /// 条件获取「不再选」名单：服务端未变时返回 304（结果为 nil）。
+    func excluded(ifNoneMatch etag: String?) async throws -> (items: [ExcludedItem], etag: String?)? {
+        guard let res = try await sendConditional("api/excluded", ifNoneMatch: etag, as: ExcludedR.self) else {
+            return nil
+        }
+        return (res.value.items, res.etag)
     }
 
     /// 从「不再选」名单里拿掉：paths 为 nil 时全部恢复。返回剩下的名单。
@@ -356,7 +373,19 @@ struct APIClient: Sendable {
 
     /// 条件获取删除记录：传入上次的 ETag，服务端日志未变时返回 304（结果为 nil）。
     func deletions(ifNoneMatch etag: String?) async throws -> (list: DeletionList, etag: String?)? {
-        var req = request("GET", "api/deletions")
+        guard let res = try await sendConditional("api/deletions", ifNoneMatch: etag, as: DeletionList.self) else {
+            return nil
+        }
+        return (res.value, res.etag)
+    }
+
+    /// 通用条件 GET：传入上次的 ETag，命中 304 返回 nil，否则解码并返回新的 ETag。
+    private func sendConditional<T: Decodable>(
+        _ path: String,
+        ifNoneMatch etag: String?,
+        as type: T.Type
+    ) async throws -> (value: T, etag: String?)? {
+        var req = request("GET", path)
         if let etag, !etag.isEmpty {
             req.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
@@ -372,11 +401,11 @@ struct APIClient: Sendable {
         }
         try Self.check(resp, data: data)
         do {
-            let list = try Self.makeDecoder().decode(DeletionList.self, from: data)
+            let value = try Self.makeDecoder().decode(T.self, from: data)
             let newETag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
-            return (list, newETag)
+            return (value, newETag)
         } catch {
-            Self.logger.error("解码失败 GET api/deletions: \(String(describing: error), privacy: .public)")
+            Self.logger.error("解码失败 GET \(path, privacy: .public): \(String(describing: error), privacy: .public)")
             throw APIError.badResponse
         }
     }
