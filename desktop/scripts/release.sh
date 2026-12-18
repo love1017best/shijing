@@ -12,8 +12,9 @@
 #   1. 先提交好自己的改动再跑：暂存区必须是空的；版本号文件不能有没提交的改动。
 #      工作区里别的没提交的文件（多半是另一个会话正在改的）不碰、不提交、也不会被打包进去。
 #   2. 和 origin/main 同步（只快进；本地有没推送的提交时 rebase，需要工作区干净）。
-#   3. 在临时 worktree（detached，从同步后的 HEAD 开）里：bump-version.sh 升 Z、跑 go test -race 和 mygo vet、
-#      跑 iOS 模拟器构建检查、构建两个 dmg——全部通过后再只提交版本号文件、打 tag，用 --atomic 一次推送 main 和 tag；
+#   3. 在临时 worktree（detached，从同步后的 HEAD 开）里：bump-version.sh 升 Z、跑 go test -race、
+#      CGO_ENABLED=0 go build 与 mygo vet、跑 iOS 模拟器构建与单元测试（ShiJingTests）、构建两个 dmg——
+#      全部通过后再只提交版本号文件、打 tag，用 --atomic 一次推送 main 和 tag；
 #      任一步失败都不会在远端留下半成品 tag。另一个会话抢先发布时推送被拒，丢掉这个 worktree 同步后重来（最多 3 次）。
 #      推送成功后本地 main 快进到这个提交。
 #   4. 发布包在临时 worktree 里基于即将推送的提交构建，严格等于 tag 的内容，不受工作区里没提交的改动影响。
@@ -65,6 +66,46 @@ sync_main() {
 	fi
 }
 
+# 选择一台用于跑 ShiJingTests 的可用 iOS 模拟器（优先 iPhone Duo，其次任意可用 iPhone；同优先级下已启动的优先）。
+# 输出格式：UDID|名称|当前状态；无可用模拟器时无输出。
+pick_ios_simulator() {
+	xcrun simctl list devices available -j 2>/dev/null | python3 -c '
+import json, re, sys
+
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+
+def runtime_ver(rt):
+    return tuple(int(x) for x in re.findall(r"\d+", rt))
+
+candidates = []
+for runtime, devices in data.get("devices", {}).items():
+    if "iOS" not in runtime:
+        continue
+    rver = tuple(-x for x in runtime_ver(runtime))
+    for d in devices:
+        if not d.get("isAvailable", False):
+            continue
+        name = d.get("name", "")
+        udid = d.get("udid", "")
+        state = d.get("state", "")
+        if not udid or "iPhone" not in name:
+            continue
+        is_duo = 0 if name == "iPhone Duo" else 1
+        is_booted = 0 if state == "Booted" else 1
+        candidates.append((is_duo, is_booted, rver, name, udid, state))
+
+if not candidates:
+    sys.exit(0)
+
+candidates.sort()
+_, _, _, name, udid, state = candidates[0]
+print(f"{udid}|{name}|{state}")
+'
+}
+
 # 升版本、测试、提交都在临时 worktree（detached）里做，工作区里别人没提交的改动完全碰不到
 WT=""
 INSTALL_OUT=""
@@ -92,17 +133,36 @@ for attempt in 1 2 3; do
 		VERSION=""
 		continue
 	fi
-	echo "运行 Go 测试（-race）与 vet…"
+	echo "运行 Go 测试（-race）、无 cgo 构建检查与 vet…"
 	t0=$EPOCHREALTIME
-	(cd "$WT/desktop" && go test -race ./... >/dev/null && go tool mygo vet) || { echo "测试或 vet 没过，没有发布"; exit 1; }
-	printf 'Go 测试与 vet：%.1f 秒\n' $((EPOCHREALTIME - t0))
+	(cd "$WT/desktop" && go test -race ./... && CGO_ENABLED=0 go build ./... && go tool mygo vet .) >"$WT/desktop/go-check.log" 2>&1 || { tail -40 "$WT/desktop/go-check.log"; echo "测试、无 cgo 构建或 vet 没过，没有发布"; exit 1; }
+	printf 'Go 测试、构建与 vet：%.1f 秒\n' $((EPOCHREALTIME - t0))
 
 	[[ -f "$ROOT/ios/ShiJing/Local.xcconfig" ]] && command cp -f "$ROOT/ios/ShiJing/Local.xcconfig" "$WT/ios/ShiJing/" # 签名团队 ID（不进仓库）
-	echo "iOS 模拟器构建检查…"
-	t0=$EPOCHREALTIME
-	(cd "$WT/ios" && xcodebuild -project ShiJing.xcodeproj -scheme ShiJing -destination 'generic/platform=iOS Simulator' \
-		-derivedDataPath build-sim build -quiet >build-sim.log 2>&1) || { grep -m5 error "$WT/ios/build-sim.log"; echo "iOS 构建失败，没有推送 tag"; exit 1; }
-	printf 'iOS 模拟器构建：%.1f 秒\n' $((EPOCHREALTIME - t0))
+	SIM_INFO=$(pick_ios_simulator || true)
+	if [[ -n "$SIM_INFO" ]]; then
+		IFS='|' read -r SIM_UDID SIM_NAME SIM_STATE <<< "$SIM_INFO"
+		echo "iOS 模拟器构建与单元测试（$SIM_NAME）…"
+		t0=$EPOCHREALTIME
+		IOS_TEST_RC=0
+		(cd "$WT/ios" && xcodebuild -project ShiJing.xcodeproj -scheme ShiJing \
+			-destination "id=$SIM_UDID" -derivedDataPath build-sim test -quiet >build-sim.log 2>&1) || IOS_TEST_RC=$?
+		if [[ "$SIM_NAME" != "iPhone Duo" && "$SIM_STATE" == "Shutdown" ]]; then
+			xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true
+		fi
+		if ((IOS_TEST_RC != 0)); then
+			grep -m10 -E '(^| )error:|Test Case .* failed|\*\* TEST FAILED \*\*' "$WT/ios/build-sim.log" || tail -30 "$WT/ios/build-sim.log"
+			echo "iOS 模拟器测试失败，没有推送 tag"
+			exit 1
+		fi
+		printf 'iOS 模拟器构建与单元测试：%.1f 秒\n' $((EPOCHREALTIME - t0))
+	else
+		echo "iOS 模拟器构建检查（未找到可用 iPhone 模拟器，仅检查编译）…"
+		t0=$EPOCHREALTIME
+		(cd "$WT/ios" && xcodebuild -project ShiJing.xcodeproj -scheme ShiJing -destination 'generic/platform=iOS Simulator' \
+			-derivedDataPath build-sim build -quiet >build-sim.log 2>&1) || { grep -m5 error "$WT/ios/build-sim.log"; echo "iOS 构建失败，没有推送 tag"; exit 1; }
+		printf 'iOS 模拟器构建：%.1f 秒\n' $((EPOCHREALTIME - t0))
+	fi
 
 	echo "构建 dmg（arm64、通用版）…"
 	t0=$EPOCHREALTIME
@@ -144,7 +204,7 @@ ARM=build/darwin-arm64/shi-jing-$VERSION-arm64.dmg
 UNI=build/darwin-universal/shi-jing-$VERSION.dmg
 
 if [[ -z "$IOS_NOTE" ]]; then
-	IOS_NOTE="iOS 端没有上架、不提供安装包：源码在 \`ios/\`，按 \`ios/README.md\` 用 Xcode 和自己的 Apple ID 装到手机上。这一版跑过模拟器构建；连着手机时会同时装到手机上。"
+	IOS_NOTE="iOS 端没有上架、不提供安装包：源码在 \`ios/\`，按 \`ios/README.md\` 用 Xcode 和自己的 Apple ID 装到手机上。这一版跑过模拟器构建与单元测试；连着手机时会同时装到手机上。"
 fi
 NOTES="两个安装包任选其一：\`shi-jing-$VERSION.dmg\` 是通用版（Intel 和 Apple Silicon 都能用）；\`shi-jing-$VERSION-arm64.dmg\` 只支持 Apple Silicon，体积约一半。
 

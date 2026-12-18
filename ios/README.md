@@ -41,10 +41,10 @@ desktop/scripts/install-ios.sh --device Pad       # 只安装到名称含「Pad�
 
 默认安装最新发布的 tag：脚本在临时 worktree 里检出这个 tag 再构建，构建内容只包含这个 tag 的代码，安装完删除临时 worktree。`/Applications` 里的 Mac 版保持原样。设备需要解锁、信任这台电脑并打开开发者模式。当本机缓存的描述文件剩余不足 2 天或传入 `--refresh-signing` 时，脚本会先备份旧文件再向 Apple 重新签发 7 天描述文件（拉取失败时自动恢复备份）；拉取新描述文件要求 Xcode 中已登录 Apple ID。
 
-手动逐步安装（`xcode-select` 指向命令行工具时，用 `DEVELOPER_DIR` 指定 Xcode）：
+手动逐步安装（脚本会自动探测本机最新版 Xcode；手动运行命令时，若 `xcode-select` 仍指向命令行工具，按实际安装路径设置 `DEVELOPER_DIR`）：
 
 ```bash
-export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # 按本机实际 Xcode 路径填写（如 Xcode-27.3.0.app）
 xcrun devicectl list devices                     # 查看手机的 Identifier
 cd ios
 xcodebuild -project ShiJing.xcodeproj -scheme ShiJing -configuration Release -destination 'generic/platform=iOS' \

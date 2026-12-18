@@ -12,7 +12,7 @@
 # 默认装最新发布版：在临时 worktree 里检出那个 tag 再构建，工作区里没提交的改动不会混进去；装完删掉 worktree。
 # 构建复用工作区的 ios/build（以后装得快），日志在 ${TMPDIR:-/tmp}/install-device.log。
 # 只装手机、不动 /Applications 里的 Mac 版。和 install-local.sh / release.sh 共用一把锁，同时跑会排队。
-# 需要：Xcode（默认 /Applications/Xcode-27.2.0.app）、签名团队 ID（ios/ShiJing/Local.xcconfig，见 ios/README.md）、
+# 需要：Xcode（自动探测本机最新版，可用 DEVELOPER_DIR 覆盖）、签名团队 ID（ios/ShiJing/Local.xcconfig，见 ios/README.md）、
 # 设备解锁并信任这台电脑、开了开发者模式。
 set -uo pipefail
 

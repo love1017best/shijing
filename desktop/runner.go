@@ -103,11 +103,21 @@ func (a *app) startRunWith(o runOpts) {
 		a.appendLog(fmt.Sprintf("📱 由「%s」遥控运行%s", o.from, note))
 	}
 	rep := core.Reporter{Log: a.logf, Progress: a.progressf, OnDelete: a.deletef, Stop: a.stopReq.Load}
+	statDir := a.statDir
 	if a.onRunState != nil {
 		a.onRunState(true, nil)
 	}
 	go func() {
-		core.ValidateConfig(cfg, a.logf)
+		if statDir == nil {
+			core.ValidateConfig(cfg, a.logf)
+		} else {
+			for _, d := range append(append([]string{}, cfg.FilterAndSampleDirs...), cfg.SampleOnlyDirs...) {
+				expanded := core.ExpandUser(d)
+				if !statDir(expanded) {
+					a.logf("⚠️  目录不存在（可能卷未挂载）: %s", expanded)
+				}
+			}
+		}
 		sum, err := a.run(cfg, rep)
 		switch {
 		case errors.Is(err, core.ErrCanceled):
