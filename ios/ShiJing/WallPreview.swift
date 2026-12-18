@@ -198,7 +198,7 @@ struct WallPreview: View {
         .preferredColorScheme(.dark)
         // 隐藏顶栏底栏时状态栏也藏掉；小屏横放（外屏、普通手机）也一样：系统本来就不显示，
         // 留着会压到右边那一列上。Duo 内屏横放不藏——系统相册在那里照样显示，列从它下面开始。
-        .statusBarHiddenCompat(!chrome || dismissing || hideStatusBarInLandscape)
+        .statusBarHidden(!chrome || dismissing || hideStatusBarInLandscape)
         // 删除确认不挂在这一层：iPad、Duo 这种 regular 宽度上确认框是 popover，挂整页会飘到屏幕中间，
         // 和按下那颗删除按钮差很远。改挂在每个版式的删除按钮上（见 topActions / sideButtons / actionRow）。
         .alert("操作没有完成", isPresented: Binding(
@@ -210,7 +210,7 @@ struct WallPreview: View {
             Text(session.actionError ?? "")
         }
         .alert("跳到第几张", isPresented: $jumping) {
-            TextField("1–\(walls.count)", text: $jumpText).iOSKeyboard(.numberPad)
+            TextField("1–\(walls.count)", text: $jumpText).keyboardType(.numberPad)
             Button("跳转") {
                 if let n = Int(jumpText), (1...walls.count).contains(n) { go(to: walls[n - 1].name) }
             }

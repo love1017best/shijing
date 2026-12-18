@@ -17,18 +17,27 @@ enum RecordsGroup: String, CaseIterable {
 /// 选过哪一栏会记住——原来是指向三个二级页的菜单，用户觉得没必要多这一层（v0.3.171）。
 struct RecordsPage: View {
     let session: RemoteSession
-    @Environment(\.isTabActive) private var tabActive
-    @Environment(\.verticalSizeClass) private var vSizeClass
     @AppStorage("recordsGroup") private var groupRaw = RecordsGroup.log.rawValue
-    /// 显示过的栏：没显示过的不构建、也不发请求（三页各有各的）
-    @State private var seenGroups: Set<String> = []
-    private var compactHeight: Bool { vSizeClass == .compact }
 
     var body: some View {
         Group {
             if session.hasState {
                 if session.hasSettings { // 第 3 期的接口，旧版桌面端没有
-                    pager
+                    SegmentedPagerView(
+                        groups: RecordsGroup.allCases,
+                        pickerLabel: "记录分类",
+                        selection: $groupRaw,
+                        title: \.title
+                    ) { g in
+                        Group {
+                            switch g {
+                            case .log: LogView(session: session)
+                            case .deletions: DeletionsView(session: session)
+                            case .excluded: ExcludedView(session: session)
+                            }
+                        }
+                        .contentWidthCap(max: 680)
+                    }
                 } else {
                     List {
                         Section {
@@ -45,18 +54,6 @@ struct RecordsPage: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("记录")
         .navigationBarTitleDisplayMode(.inline)
-        // 常规高度下切换栏放在导航栏下面整宽栏里；普通 iPhone 矮横屏收进导航栏中间，多留 ~48pt 列表空间。
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if showsPager && !compactHeight { picker }
-        }
-        .toolbar {
-            if showsPager && compactHeight {
-                ToolbarItem(placement: .principal) {
-                    segmentedPicker
-                        .frame(maxWidth: 420)
-                }
-            }
-        }
         .connectionToolbar(session)
         .onAppear {
             #if DEBUG
@@ -67,59 +64,6 @@ struct RecordsPage: View {
             }
             #endif
         }
-    }
-
-    private var showsPager: Bool {
-        session.hasState && session.hasSettings
-    }
-
-    private var segmentedPicker: some View {
-        Picker("记录分类", selection: $groupRaw) {
-            ForEach(RecordsGroup.allCases, id: \.rawValue) { g in
-                Text(g.title).tag(g.rawValue)
-            }
-        }
-        .pickerStyle(.segmented)
-    }
-
-    private var picker: some View {
-        segmentedPicker
-            .frame(maxWidth: 680)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(.bar)
-    }
-
-    /// 三栏并排，左右滑也能切换（分段控件和翻页用同一个 selection）。
-    private var pager: some View {
-        TabView(selection: $groupRaw) {
-            page(.log) { LogView(session: session) }
-            page(.deletions) { DeletionsView(session: session) }
-            page(.excluded) { ExcludedView(session: session) }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .onChange(of: groupRaw) { _, new in seenGroups.insert(new) }
-    }
-
-    /// 当前栏和左右邻居先构建好（滑过去不会空一帧），更远的、也从没显示过的先留空。
-    private var builtGroups: Set<String> {
-        var s = seenGroups
-        if let i = RecordsGroup.allCases.firstIndex(where: { $0.rawValue == groupRaw }) {
-            s.insert(groupRaw)
-            if i > 0 { s.insert(RecordsGroup.allCases[i - 1].rawValue) }
-            if i + 1 < RecordsGroup.allCases.count { s.insert(RecordsGroup.allCases[i + 1].rawValue) }
-        }
-        return s
-    }
-
-    private func page<Content: View>(_ g: RecordsGroup, @ViewBuilder content: () -> Content) -> some View {
-        Group {
-            if builtGroups.contains(g.rawValue) { content() }
-        }
-        .environment(\.isTabActive, tabActive && groupRaw == g.rawValue)
-        .contentWidthCap(max: 680)
-        .tag(g.rawValue)
     }
 }
 

@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import UIKit
-#endif
 
 /// 幻灯片模式纯几何排版决策（区分普通 iPhone 横屏灵动岛、iPhone Duo 内/外屏与 iPad）。
 struct SlideshowLayout: Equatable {

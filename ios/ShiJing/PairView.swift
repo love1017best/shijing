@@ -34,11 +34,7 @@ struct PairView: View {
            !saved.isEmpty {
             return saved
         }
-        #if os(iOS)
         return UIDevice.current.name
-        #else
-        return "iPhone"
-        #endif
     }
 
     /// 记下这次配对用的名字：下次配对默认就是它，不用再填一遍。
@@ -78,8 +74,8 @@ struct PairView: View {
                     Section {
                         TextField("6 位配对码", text: $code)
                             .font(.system(.title2, design: .rounded).monospacedDigit())
-                            .iOSKeyboard(.numberPad)
-                            .iOSOneTimeCode()
+                            .keyboardType(.numberPad)
+                            .textContentType(.oneTimeCode)
                             .focused($codeFocused)
                             .onChange(of: code) { _, new in
                                 code = String(new.filter(\.isNumber).prefix(6))
@@ -96,7 +92,7 @@ struct PairView: View {
                 }
             }
             .navigationTitle("配对")
-            .iOSInlineTitle()
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -170,13 +166,7 @@ struct PairView: View {
     }
 }
 
-// MARK: - 只在 iOS 上有的修饰符（方便在 Mac 上用命令行做类型检查）
-
 extension View {
-    #if os(iOS)
-    func iOSKeyboard(_ type: UIKeyboardType) -> some View { keyboardType(type) }
-    func iOSOneTimeCode() -> some View { textContentType(.oneTimeCode) }
-    func iOSInlineTitle() -> some View { navigationBarTitleDisplayMode(.inline) }
     /// 竖屏与宽屏常驻显示搜索框；普通 iPhone 矮横屏改为下拉自动显隐，释放垂直视口。
     func searchableAdaptive(text: Binding<String>, prompt: String, alwaysVisible: Bool) -> some View {
         searchable(
@@ -185,16 +175,4 @@ extension View {
             prompt: prompt
         )
     }
-    #else
-    func iOSKeyboard(_ type: KeyboardKind) -> some View { self }
-    func iOSOneTimeCode() -> some View { self }
-    func iOSInlineTitle() -> some View { self }
-    func searchableAdaptive(text: Binding<String>, prompt: String, alwaysVisible: Bool) -> some View {
-        searchable(text: text, prompt: prompt)
-    }
-    #endif
 }
-
-#if !os(iOS)
-enum KeyboardKind { case numberPad, numbersAndPunctuation }
-#endif

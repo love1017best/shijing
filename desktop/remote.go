@@ -518,14 +518,35 @@ func writeRawJSON(w http.ResponseWriter, r *http.Request, status int, body []byt
 	_, _ = w.Write(body)
 }
 
-// writeJSONBytesWithETag 为只读 JSON 响应生成内容 ETag，命中 If-None-Match 时返回 304，否则按需 gzip 输出。
-func writeJSONBytesWithETag(w http.ResponseWriter, r *http.Request, body []byte) {
-	sum := sha256.Sum256(body)
-	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+// writeNotModifiedOrETag 写入 ETag 与 Cache-Control；命中 If-None-Match 时返回 304 与 true。
+func writeNotModifiedOrETag(w http.ResponseWriter, r *http.Request, etag string) bool {
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-cache")
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	return false
+}
+
+// marshalJSONLine 序列化 JSON 并追加换行符。
+func marshalJSONLine(v any) ([]byte, error) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
+}
+
+// writeJSONWithETag 序列化只读 JSON 响应并按内容 ETag 处理 304 与按需 gzip。
+func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any, errMsg string) {
+	body, err := marshalJSONLine(v)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, errMsg)
+		return
+	}
+	sum := sha256.Sum256(body)
+	if writeNotModifiedOrETag(w, r, `"`+hex.EncodeToString(sum[:8])+`"`) {
 		return
 	}
 	writeRawJSON(w, r, http.StatusOK, body)

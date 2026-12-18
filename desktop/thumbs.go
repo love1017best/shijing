@@ -252,6 +252,36 @@ func (a *app) advanceHero() {
 	}
 	dir, gen := w.dir, a.wallsGen
 	w.sliding = true
+	a.loadHeroAsync(dir, gen, candidates, func(img image.Image, blurImg *image.RGBA, path string) {
+		w := &a.walls
+		w.sliding = false
+		if img == nil || !slices.Contains(w.all, path) {
+			return // 期间移出了这张，或者后面几张都读不了
+		}
+		if path == w.heroPath {
+			w.slide, w.slideBlur, w.slidePath = nil, nil, ""
+			return
+		}
+		w.slide, w.slideBlur, w.slidePath = bitmapOrNil(img), rgbaBitmapOrNil(blurImg), path
+	})
+}
+
+func bitmapOrNil(img image.Image) *ui.Bitmap {
+	if img == nil {
+		return nil
+	}
+	return ui.NewBitmap(img)
+}
+
+func rgbaBitmapOrNil(img *image.RGBA) *ui.Bitmap {
+	if img == nil {
+		return nil
+	}
+	return ui.NewBitmap(img)
+}
+
+// loadHeroAsync 在后台挑选第一张够宽的候选图并生成模糊底图，再切回主线程校验目录与批次后应用。
+func (a *app) loadHeroAsync(dir string, gen int, candidates []string, apply func(img image.Image, blurImg *image.RGBA, path string)) {
 	go func() {
 		img, path := firstWideImage(candidates)
 		var blurImg *image.RGBA
@@ -259,24 +289,10 @@ func (a *app) advanceHero() {
 			blurImg = blurBackdrop(img)
 		}
 		a.update(func() {
-			w := &a.walls
-			if w.dir != dir || a.wallsGen != gen {
-				return // 期间已切换目录或换了新一批，不能清除新批次的 sliding 标志
+			if a.walls.dir != dir || a.wallsGen != gen {
+				return // 期间已切换目录或换了新一批
 			}
-			w.sliding = false
-			if img == nil || !slices.Contains(w.all, path) {
-				return // 期间移出了这张，或者后面几张都读不了
-			}
-			if path == w.heroPath {
-				w.slide, w.slideBlur, w.slidePath = nil, nil, ""
-				return
-			}
-			w.slide, w.slidePath = ui.NewBitmap(img), path
-			if blurImg != nil {
-				w.slideBlur = ui.NewBitmap(blurImg)
-			} else {
-				w.slideBlur = nil
-			}
+			apply(img, blurImg, path)
 		})
 	}()
 }
@@ -498,35 +514,19 @@ func (a *app) reloadHero() {
 	dir := a.walls.dir
 	candidates := slices.Clone(a.walls.all)
 	gen := a.wallsGen
-	go func() {
-		img, path := firstWideImage(candidates)
-		var blurImg *image.RGBA
-		if img != nil {
-			blurImg = blurBackdrop(img)
+	a.loadHeroAsync(dir, gen, candidates, func(img image.Image, blurImg *image.RGBA, path string) {
+		// 候选图在解码期间也被移出了：不回写已删除路径，若列表还有图则继续挑下一张
+		if path != "" && !slices.Contains(a.walls.all, path) {
+			if len(a.walls.all) > 0 && a.walls.heroPath == "" {
+				a.reloadHero()
+			}
+			return
 		}
-		a.update(func() {
-			if a.walls.dir != dir || a.wallsGen != gen {
-				return // 期间重新读过壁纸文件夹，那次会自己定横幅
-			}
-			// 候选图在解码期间也被移出了：不回写已删除路径，若列表还有图则继续挑下一张
-			if path != "" && !slices.Contains(a.walls.all, path) {
-				if len(a.walls.all) > 0 && a.walls.heroPath == "" {
-					a.reloadHero()
-				}
-				return
-			}
-			a.walls.hero = nil
-			a.walls.heroBlur = nil
-			a.walls.heroPath = path
-			a.walls.invalidateRev()
-			if img != nil {
-				a.walls.hero = ui.NewBitmap(img)
-			}
-			if blurImg != nil {
-				a.walls.heroBlur = ui.NewBitmap(blurImg)
-			}
-		})
-	}()
+		a.walls.hero = bitmapOrNil(img)
+		a.walls.heroBlur = rgbaBitmapOrNil(blurImg)
+		a.walls.heroPath = path
+		a.walls.invalidateRev()
+	})
 }
 
 // loadBrowseThumbs 给壁纸页补一批可视区附近的缩略图：每次后台解一批，解完触发重绘。

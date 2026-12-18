@@ -20,7 +20,7 @@ struct PreviewPage: View {
     var flipped = false
     var scale: CGFloat = 1
     var offset: CGSize = .zero
-    @State private var image: PlatformImage?
+    @State private var image: UIImage?
     /// 加载过了（成功或失败）：失败时给一句明确的话，不再一直转圈
     @State private var tried = false
     /// 重新加载一次（切到后台再回来时，正在下载的这次会被系统掐断，回来要重试）
@@ -33,7 +33,7 @@ struct PreviewPage: View {
                 let fill = Self.prefersFill(img.size, in: size) != flipped
                 let s = Self.fitted(img.size, in: Self.box(size, fill: fill, insets: fitInsets), fill: fill)
                 let shift = fill ? 0 : (fitInsets.top - fitInsets.bottom) / 2
-                Image(platformImage: img)
+                Image(uiImage: img)
                     .resizable()
                     .frame(width: s.width, height: s.height)
                     .scaleEffect(scale)
@@ -78,17 +78,17 @@ struct PreviewPage: View {
     }
 
     /// 内存里或磁盘上的大图（离线时可能是上次看过的）。
-    private var bigImage: PlatformImage? {
+    private var bigImage: UIImage? {
         image ?? ImageStore.shared.cached(session, wall.name, .image)
     }
 
-    private var thumbImage: PlatformImage? {
+    private var thumbImage: UIImage? {
         ImageStore.shared.cached(session, wall.name, .thumb)
     }
 
     /// 内存里已有的图：大图优先，没有就先用缩略图垫着。
     @MainActor
-    static func image(_ session: RemoteSession, _ wall: Wallpaper) -> PlatformImage? {
+    static func image(_ session: RemoteSession, _ wall: Wallpaper) -> UIImage? {
         ImageStore.shared.cached(session, wall.name, .image) ?? ImageStore.shared.cached(session, wall.name, .thumb)
     }
 

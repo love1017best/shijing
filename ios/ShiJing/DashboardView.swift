@@ -54,11 +54,11 @@ struct DashboardView: View {
         content
             .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0 != size { size = $0 } }
             .navigationTitle(session.mac.name)
-            .iOSInlineTitle()
-            .fullScreenCoverCompat(item: $previewing) { w in
+            .navigationBarTitleDisplayMode(.inline)
+            .fullScreenCover(item: $previewing) { w in
                 WallPreview(session: session, startName: w.name)
             }
-            .fullScreenCoverCompat(item: $slideshowStart, onDismiss: {
+            .fullScreenCover(item: $slideshowStart, onDismiss: {
                 if let w = pendingPreview {
                     pendingPreview = nil
                     previewing = w

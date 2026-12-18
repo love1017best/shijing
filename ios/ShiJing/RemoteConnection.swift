@@ -1,8 +1,6 @@
 import Foundation
 import Network
-#if canImport(UIKit)
 import UIKit
-#endif
 
 /// 管理与单台 Mac 的连接状态机：`NWPathMonitor`、离线模式保持、后台任务、SSE 事件流与 Bonjour 重定位。
 @MainActor
@@ -47,9 +45,7 @@ final class RemoteConnection {
     private var relocating = false
     private static let relocateCooldown: TimeInterval = 12
 
-    #if os(iOS)
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
-    #endif
 
     init(demoMode: Bool = false, hooks: Hooks) {
         self.hooks = hooks
@@ -205,7 +201,6 @@ final class RemoteConnection {
 
     /// 进了后台：正在换壁纸的话向系统多要一会儿后台时间，继续连着，换完能发通知；没在换就直接断开。
     func enterBackground() {
-        #if os(iOS)
         guard hooks.isRunning(), bgTask == .invalid else {
             if bgTask == .invalid { pause() }
             return
@@ -213,29 +208,20 @@ final class RemoteConnection {
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "等这次换完") { [weak self] in
             MainActor.assumeIsolated { self?.endBackground(disconnect: true) }
         }
-        #else
-        pause()
-        #endif
     }
 
     /// 回到前台（或者后台时间用完）。
     func endBackground(disconnect: Bool) {
-        #if os(iOS)
         if disconnect { pause() }
         if bgTask != .invalid {
             UIApplication.shared.endBackgroundTask(bgTask)
             bgTask = .invalid
         }
-        #endif
     }
 
     /// 是否正在后台保活等待本次换壁纸结束。
     var hasActiveBackgroundTask: Bool {
-        #if os(iOS)
-        return bgTask != .invalid
-        #else
-        return false
-        #endif
+        bgTask != .invalid
     }
 
     /// 外部更新了 Mac 地址时重置重定位冷却并按当前状态立即重连。

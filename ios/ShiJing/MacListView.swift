@@ -69,7 +69,6 @@ private struct MacTitleMenu: ViewModifier {
         let look = ConnectionStatusLook(connection: session.connection, held: session.hold != nil)
         content
             .toolbar {
-                #if os(iOS)
                 if #available(iOS 26.0, *) {
                     ToolbarItem(placement: .title) {
                         titleMenu(look: look, inlineSubtitle: false)
@@ -88,11 +87,6 @@ private struct MacTitleMenu: ViewModifier {
                         titleMenu(look: look, inlineSubtitle: true)
                     }
                 }
-                #else
-                ToolbarItem(placement: .principal) {
-                    titleMenu(look: look, inlineSubtitle: true)
-                }
-                #endif
             }
             .sheet(isPresented: $adding) {
                 AddMacView(store: store, discovery: discovery)
@@ -191,101 +185,137 @@ struct ManageMacsView: View {
                 }
             }
             .navigationTitle("已配对的 Mac")
-            .iOSInlineTitle()
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
         .sheet(item: $editing) { mac in
-            EditMacAddressView(mac: mac, store: store)
+            MacAddressFormSheet(
+                title: "修改地址",
+                macName: mac.name,
+                footer: "保存前会连一次新地址核对设备身份，原有的配对、本地缓存和待处理操作都会保留。",
+                submitTitle: "保存",
+                initialHost: mac.host,
+                initialPort: String(mac.port),
+                tlsFingerprint: mac.tlsFingerprint
+            ) { addr, info in
+                if let expectedID = mac.serverID, !expectedID.isEmpty,
+                   let actualID = info.serverId, !actualID.isEmpty,
+                   expectedID != actualID {
+                    return "这个地址上是另一台 Mac（\(info.name)），无法替换当前配对。"
+                }
+                store.update(
+                    mac.id,
+                    address: addr,
+                    name: info.name,
+                    serverID: info.serverId ?? mac.serverID,
+                    serviceName: mac.serviceName ?? info.name,
+                    tlsFingerprint: normalizeTLSFingerprint(info.tlsFp) ?? mac.tlsFingerprint
+                )
+                return nil
+            }
         }
         .onChange(of: store.macs.isEmpty) { _, empty in if empty { dismiss() } }
     }
 }
 
-/// 手动修改已配对 Mac 的 IP 和端口（跨网段、VPN 场景保留原有令牌、缓存和离线队列）。
-private struct EditMacAddressView: View {
-    let mac: SavedMac
-    let store: MacStore
+/// 手动输入 / 修改 Mac IP 与端口的共用表单：提交前会校验地址合法性并连接 `/api/info` 核对是否为拾景服务。
+private struct MacAddressFormSheet: View {
+    let title: String
+    var macName: String? = nil
+    let footer: String
+    let submitTitle: String
+    var tlsFingerprint: String? = nil
+    var dismissOnSuccess: Bool = true
+    let onVerified: (MacAddress, ServerInfo) -> String?
+
     @State private var host: String
     @State private var port: String
     @State private var checking = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(mac: SavedMac, store: MacStore) {
-        self.mac = mac
-        self.store = store
-        _host = State(initialValue: mac.host)
-        _port = State(initialValue: String(mac.port))
+    init(
+        title: String,
+        macName: String? = nil,
+        footer: String,
+        submitTitle: String,
+        initialHost: String = "",
+        initialPort: String = "52819",
+        tlsFingerprint: String? = nil,
+        dismissOnSuccess: Bool = true,
+        onVerified: @escaping (MacAddress, ServerInfo) -> String?
+    ) {
+        self.title = title
+        self.macName = macName
+        self.footer = footer
+        self.submitTitle = submitTitle
+        self.tlsFingerprint = tlsFingerprint
+        self.dismissOnSuccess = dismissOnSuccess
+        self.onVerified = onVerified
+        _host = State(initialValue: initialHost)
+        _port = State(initialValue: initialPort)
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledContent("Mac", value: mac.name)
+                if let macName {
+                    Section { LabeledContent("Mac", value: macName) }
                 }
                 Section {
                     TextField("IP 地址，比如 192.168.1.20", text: $host)
                         .autocorrectionDisabled()
-                        .iOSKeyboard(.numbersAndPunctuation)
+                        .keyboardType(.numbersAndPunctuation)
                     TextField("端口", text: $port)
-                        .iOSKeyboard(.numberPad)
+                        .keyboardType(.numberPad)
                 } footer: {
-                    Text("保存前会连一次新地址核对设备身份，原有的配对、本地缓存和待处理操作都会保留。")
+                    Text(footer)
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("修改地址")
-            .iOSInlineTitle()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if checking {
                         ProgressView()
                     } else {
-                        Button("保存") { Task { await save() } }
-                            .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty || Int(port) == nil)
+                        Button(submitTitle) { Task { await submit() } }
+                            .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty || Int(port.trimmingCharacters(in: .whitespaces)) == nil)
                     }
                 }
             }
         }
     }
 
-    private func save() async {
+    private func submit() async {
         checking = true
         defer { checking = false }
         error = nil
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanHost.isEmpty, let portNum = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)), (1...65535).contains(portNum) else {
+        guard !cleanHost.isEmpty,
+              let portNum = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)),
+              (1...65535).contains(portNum) else {
             error = "请输入有效的 IP 地址和端口。"
             return
         }
         let addr = MacAddress(host: cleanHost, port: portNum)
         do {
-            let info = try await APIClient(address: addr, token: nil, tlsFingerprint: mac.tlsFingerprint).info()
+            let info = try await APIClient(address: addr, token: nil, tlsFingerprint: tlsFingerprint).info()
             guard info.app == "拾景" else {
                 error = "这个地址上不是拾景。"
                 return
             }
-            if let expectedID = mac.serverID, !expectedID.isEmpty,
-               let actualID = info.serverId, !actualID.isEmpty,
-               expectedID != actualID {
-                error = "这个地址上是另一台 Mac（\(info.name)），无法替换当前配对。"
+            if let errMsg = onVerified(addr, info) {
+                error = errMsg
                 return
             }
-            store.update(
-                mac.id,
-                address: addr,
-                name: info.name,
-                serverID: info.serverId ?? mac.serverID,
-                serviceName: mac.serviceName ?? info.name,
-                tlsFingerprint: normalizeTLSFingerprint(info.tlsFp) ?? mac.tlsFingerprint
-            )
-            dismiss()
+            if dismissOnSuccess { dismiss() }
         } catch {
             self.error = RemoteSession.describe(error)
         }
@@ -305,7 +335,7 @@ struct AddMacView: View {
                 NearbySection(store: store, discovery: discovery, flow: flow)
             }
             .navigationTitle("添加 Mac")
-            .iOSInlineTitle()
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
             }
@@ -336,7 +366,7 @@ private struct NearbyPresenters: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var flow = flow
         content
-            .fullScreenCoverCompat(isPresented: $flow.scanning) {
+            .fullScreenCover(isPresented: $flow.scanning) {
                 QRScanView(store: store)
             }
             .sheet(item: $flow.pairing) { target in
@@ -408,54 +438,14 @@ struct NearbySection: View {
 /// 手动输入 IP 和端口（Bonjour 找不到时，比如手机连着 VPN）。
 struct ManualAddView: View {
     let onNext: (PairTarget) -> Void
-    @State private var host = ""
-    @State private var port = "52819"
-    @State private var checking = false
-    @State private var error: String?
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("IP 地址，比如 192.168.1.20", text: $host)
-                        .autocorrectionDisabled()
-                        .iOSKeyboard(.numbersAndPunctuation)
-                    TextField("端口", text: $port)
-                        .iOSKeyboard(.numberPad)
-                } footer: {
-                    Text("地址显示在电脑上拾景的「设置 › 手机遥控」里。")
-                }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
-                }
-            }
-            .navigationTitle("手动添加")
-            .iOSInlineTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if checking {
-                        ProgressView()
-                    } else {
-                        Button("下一步") { Task { await check() } }
-                            .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty || Int(port) == nil)
-                    }
-                }
-            }
-        }
-    }
-
-    private func check() async {
-        checking = true
-        defer { checking = false }
-        let addr = MacAddress(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 52819)
-        do {
-            let info = try await APIClient(address: addr, token: nil).info()
-            guard info.app == "拾景" else {
-                error = "这个地址上不是拾景。"
-                return
-            }
+        MacAddressFormSheet(
+            title: "手动添加",
+            footer: "地址显示在电脑上拾景的「设置 › 手机遥控」里。",
+            submitTitle: "下一步",
+            dismissOnSuccess: false
+        ) { addr, info in
             onNext(PairTarget(
                 name: info.name,
                 serverID: info.serverId,
@@ -463,8 +453,7 @@ struct ManualAddView: View {
                 tlsFingerprint: normalizeTLSFingerprint(info.tlsFp),
                 address: addr
             ))
-        } catch {
-            self.error = RemoteSession.describe(error)
+            return nil
         }
     }
 }

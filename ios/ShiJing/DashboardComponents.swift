@@ -1,7 +1,5 @@
 import SwiftUI
-#if canImport(UIKit)
 import UIKit
-#endif
 
 /// 独立的概览横幅容器：隔离 10 秒自动轮播的 `slideName` 状态，避免每次轮播重建整个概览页与壁纸网格。
 struct HeroCardContainer<WideContent: View, StackedContent: View>: View {
@@ -99,9 +97,7 @@ struct HeroCardContainer<WideContent: View, StackedContent: View>: View {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(10))
             if Task.isCancelled { return }
-            #if os(iOS)
             guard UIApplication.shared.applicationState == .active else { continue }
-            #endif
             let walls = session.walls
             guard allowRotate, !ProcessInfo.processInfo.isLowPowerModeEnabled, walls.count > 1 else { continue }
             let start = shownHero.flatMap { session.wallIndex(named: $0.name) } ?? 0
@@ -261,11 +257,6 @@ struct ConnectionBadge: View {
 
 extension Color {
     /// 分组列表的页面底色和卡片底色（宽屏顶部卡片要和下面的列表一致）。
-    #if os(iOS)
     static let groupedBackground = Color(uiColor: .systemGroupedBackground)
     static let groupedCell = Color(uiColor: .secondarySystemGroupedBackground)
-    #else
-    static let groupedBackground = Color(nsColor: .windowBackgroundColor)
-    static let groupedCell = Color(nsColor: .controlBackgroundColor)
-    #endif
 }

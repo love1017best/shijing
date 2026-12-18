@@ -222,6 +222,17 @@ private func testSlideshowLogic() throws {
     try expect(SlideshowLogic.activeList(all: all, shuffle: true, order: shuffled) == shuffled, "随机模式应返回洗牌列表")
     try expect(SlideshowLogic.activeList(all: all, shuffle: true, order: []) == all, "随机顺序为空时应退回原列表")
 
+    // 随机播放列表自动过滤已移出壁纸；起点失效与单张/空列表回退候选顺序
+    let remaining = ["a.jpg", "c.jpg", "d.jpg"]
+    try expect(
+        SlideshowLogic.activeList(all: remaining, shuffle: true, order: ["b.jpg", "d.jpg", "a.jpg", "c.jpg"]) == ["d.jpg", "a.jpg", "c.jpg"],
+        "随机列表应过滤掉已不在有效集合中的元素"
+    )
+    try expect(SlideshowLogic.fallbackCandidates(in: remaining, startingAt: "b.jpg") == ["a.jpg", "c.jpg", "d.jpg"], "失效起点回退错误")
+    try expect(SlideshowLogic.fallbackCandidates(in: remaining, startingAt: "c.jpg") == ["c.jpg", "d.jpg", "a.jpg"], "有效起点回退错误")
+    try expect(SlideshowLogic.fallbackCandidates(in: ["only.jpg"], startingAt: "deleted.jpg") == ["only.jpg"], "单张回退错误")
+    try expect(SlideshowLogic.fallbackCandidates(in: [], startingAt: "a.jpg").isEmpty, "空列表回退应为空")
+
     // 正向与反向步进候选列表（含环形回绕与上限截断）
     let fwd = SlideshowLogic.stepCandidates(in: all, current: "c.jpg", delta: 1)
     try expect(fwd == ["d.jpg", "a.jpg", "b.jpg"], "正向候选不符：\(fwd)")
@@ -235,6 +246,7 @@ private func testSlideshowLogic() throws {
     try expect(SlideshowLogic.nextName(in: all, after: "d.jpg") == "a.jpg", "末张之后应回绕到首张")
     try expect(SlideshowLogic.nextName(in: all, after: "missing.jpg") == nil, "当前图不在列表时应返回 nil")
     try expect(SlideshowLogic.displayTitle("sunset.4k.jpg") == "sunset.4k", "去扩展名错误")
+    try expect(SlideshowLogic.displayTitle(".hidden") == ".hidden", "以点开头的隐藏文件名应保留原名")
     try expect(SlideshowLogic.displayTitle("noext") == "noext", "无扩展名应保留原名")
 
     var cal = Calendar(identifier: .gregorian)
@@ -271,41 +283,69 @@ private func testLocalJSONCodecAndZeroDates() throws {
 }
 
 private func testPreviewGestureLogic() throws {
-    try expect(
-        PreviewGestureLogic.decideAxis(translation: CGSize(width: 40, height: 5), zoomed: true, pinching: false, chrome: true, showsInfo: false) == .pan,
-        "缩放态应优先平移"
-    )
-    try expect(
-        PreviewGestureLogic.decideAxis(translation: CGSize(width: -40, height: 5), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .page,
-        "横向拖动应翻页"
-    )
-    try expect(
-        PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 40), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .dismiss,
-        "常态下滑应触发关闭"
-    )
-    try expect(
-        PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -40), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .levels,
-        "常态上滑应切换层级"
-    )
+    // 1. 拖动方向判定：缩放/捏合优先平移；未缩放时横向翻页、常态上滑切层级、常态下滑关闭、信息卡/全屏下滑切层级
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 50, height: 2), zoomed: true, pinching: false, chrome: true, showsInfo: false) == .pan, "缩放态应优先平移")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 2, height: 50), zoomed: false, pinching: true, chrome: true, showsInfo: false) == .pan, "捏合态应优先平移")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: -30, height: 10), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .page, "横向拖动应翻页")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -30), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .levels, "常态上滑应切换层级")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -30), zoomed: false, pinching: false, chrome: true, showsInfo: true) == .ignore, "信息卡展开时继续上滑应忽略")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -30), zoomed: false, pinching: false, chrome: false, showsInfo: false) == .ignore, "全屏时上滑应忽略")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 30), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .dismiss, "常态下滑应触发关闭")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 30), zoomed: false, pinching: false, chrome: true, showsInfo: true) == .levels, "信息卡展开时下滑应切换层级")
+    try expect(PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 30), zoomed: false, pinching: false, chrome: false, showsInfo: false) == .levels, "全屏下滑应切换层级")
+
+    // 2. 上下滑层级状态转移
     let normal = PreviewGestureLogic.LevelState(chrome: true, showsInfo: false)
     let infoOpen = PreviewGestureLogic.LevelState(chrome: true, showsInfo: true)
-    try expect(
-        PreviewGestureLogic.nextLevelState(current: normal, translationY: -50, predictedEndY: -60) == infoOpen,
-        "上滑超阈值应展开信息卡"
-    )
-    try expect(
-        PreviewGestureLogic.nextLevelState(current: infoOpen, translationY: 50, predictedEndY: 60) == normal,
-        "信息卡展开时下滑应收起"
-    )
+    let fullscreen = PreviewGestureLogic.LevelState(chrome: false, showsInfo: false)
+    try expect(PreviewGestureLogic.nextLevelState(current: normal, translationY: -50, predictedEndY: -60) == infoOpen, "上滑超阈值应展开信息卡")
+    try expect(PreviewGestureLogic.nextLevelState(current: normal, translationY: -20, predictedEndY: -130) == infoOpen, "上滑惯性超阈值应展开信息卡")
+    try expect(PreviewGestureLogic.nextLevelState(current: normal, translationY: -20, predictedEndY: -40) == normal, "上滑未超阈值应保持常态")
+    try expect(PreviewGestureLogic.nextLevelState(current: infoOpen, translationY: 50, predictedEndY: 60) == normal, "信息卡展开时下滑应收起")
+    try expect(PreviewGestureLogic.nextLevelState(current: fullscreen, translationY: 50, predictedEndY: 60) == normal, "全屏下滑应恢复顶底栏")
+    try expect(PreviewGestureLogic.nextLevelState(current: infoOpen, translationY: -80, predictedEndY: -200) == infoOpen, "信息卡展开时上滑应保持不变")
+
+    // 3. 下拉关闭判定
+    try expect(!PreviewGestureLogic.shouldDismiss(translationY: 119, predictedEndY: 300), "未达关闭阈值不应关闭")
+    try expect(PreviewGestureLogic.shouldDismiss(translationY: 121, predictedEndY: 121), "位移达阈值应关闭")
+    try expect(PreviewGestureLogic.shouldDismiss(translationY: 60, predictedEndY: 361), "惯性预测达阈值应关闭")
+
+    // 4. 页面槽位与首尾环形索引
+    try expect(PreviewGestureLogic.pageSlots(count: 0, dragX: 0) == [], "空列表槽位应为空")
+    try expect(PreviewGestureLogic.pageSlots(count: 1, dragX: -10) == [0], "单图槽位应为 [0]")
+    try expect(PreviewGestureLogic.pageSlots(count: 2, dragX: 0) == [0, 1], "双图左拖/静止槽位应为 [0, 1]")
+    try expect(PreviewGestureLogic.pageSlots(count: 2, dragX: 12) == [0, -1], "双图右拖槽位应为 [0, -1]")
+    try expect(PreviewGestureLogic.pageSlots(count: 5, dragX: 0) == [-1, 0, 1], "多图槽位应为 [-1, 0, 1]")
     try expect(PreviewGestureLogic.wrappedIndex(current: 0, delta: -1, count: 4) == 3, "环形向前越界索引错误")
+    try expect(PreviewGestureLogic.wrappedIndex(current: 3, delta: 1, count: 4) == 0, "环形向后越界索引错误")
+    try expect(PreviewGestureLogic.wrappedIndex(current: 1, delta: -5, count: 4) == 0, "大负步长环形索引错误")
+
+    // 5. 翻页阈值
+    try expect(PreviewGestureLogic.pageStepDelta(wallCount: 1, canvasWidth: 400, translationX: -200, predictedEndX: -400) == 0, "单图不应翻页")
+    try expect(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 300, translationX: -65, predictedEndX: -70) == 1, "窄屏左拖超 20% 应翻到下一页")
+    try expect(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 300, translationX: 65, predictedEndX: 70) == -1, "窄屏右拖超 20% 应翻到上一页")
+    try expect(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 900, translationX: -70, predictedEndX: -100) == 0, "宽屏未超 80pt 阈值不应翻页")
     try expect(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 900, translationX: -30, predictedEndX: -260) == 1, "惯性甩动应翻到下一页")
-    let settled = PreviewGestureLogic.settleZoom(
-        scale: 5.5,
-        offset: CGSize(width: 9999, height: -9999),
-        baseImageSize: CGSize(width: 400, height: 300),
-        canvasSize: CGSize(width: 400, height: 800)
-    )
-    try expect(!settled.didReset && settled.scale == 5 && settled.offset.width == 800 && settled.offset.height == -350, "缩放归位限幅与边界夹紧错误：\(settled)")
+
+    // 6. 双指缩放中心锚点与弹性过冲限幅
+    let canvas = CGSize(width: 400, height: 800)
+    let centerPinch = PreviewGestureLogic.pinchUpdate(baseScale: 1, baseOffset: .zero, magnification: 2, startLocation: CGPoint(x: 200, y: 400), canvasSize: canvas)
+    try expect(abs(centerPinch.scale - 2) < 0.001 && abs(centerPinch.offset.width) < 0.001 && abs(centerPinch.offset.height) < 0.001, "中心缩放不应产生偏移")
+    let cornerPinch = PreviewGestureLogic.pinchUpdate(baseScale: 1, baseOffset: .zero, magnification: 2, startLocation: CGPoint(x: 300, y: 600), canvasSize: canvas)
+    try expect(abs(cornerPinch.scale - 2) < 0.001 && abs(cornerPinch.offset.width + 100) < 0.001 && abs(cornerPinch.offset.height + 200) < 0.001, "角落缩放锚点偏移错误")
+    let minPinch = PreviewGestureLogic.pinchUpdate(baseScale: 1, baseOffset: .zero, magnification: 0.2, startLocation: CGPoint(x: 200, y: 400), canvasSize: canvas)
+    try expect(abs(minPinch.scale - 0.8) < 0.001, "缩放下限应为 0.8")
+    let maxPinch = PreviewGestureLogic.pinchUpdate(baseScale: 3, baseOffset: .zero, magnification: 4, startLocation: CGPoint(x: 200, y: 400), canvasSize: canvas)
+    try expect(abs(maxPinch.scale - PreviewGestureLogic.maxScale * 1.2) < 0.001, "缩放过冲上限错误")
+
+    // 7. 边界夹紧与缩放归位
+    let baseImg = CGSize(width: 400, height: 300)
+    let clamped = PreviewGestureLogic.clampedOffset(CGSize(width: 350, height: -90), baseImageSize: baseImg, scale: 2, canvasSize: canvas)
+    try expect(abs(clamped.width - 200) < 0.001 && abs(clamped.height) < 0.001, "边界夹紧计算错误")
+    let reset = PreviewGestureLogic.settleZoom(scale: 1.03, offset: CGSize(width: 50, height: 20), baseImageSize: baseImg, canvasSize: canvas)
+    try expect(reset.didReset && abs(reset.scale - 1) < 0.001 && reset.offset == .zero, "小于归位阈值应重置到 1x")
+    let capped = PreviewGestureLogic.settleZoom(scale: 5.8, offset: CGSize(width: 9999, height: -9999), baseImageSize: baseImg, canvasSize: canvas)
+    try expect(!capped.didReset && abs(capped.scale - 5) < 0.001 && abs(capped.offset.width - 800) < 0.001 && abs(capped.offset.height + 350) < 0.001, "缩放归位限幅与边界夹紧错误：\(capped)")
 }
 
 private func testPrefetchPolicy() throws {
@@ -314,6 +354,8 @@ private func testPrefetchPolicy() throws {
     try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: true) == .lowData, "低数据应暂缓为 .lowData")
     try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: true) == .lowPower, "低电量应优先于低数据")
     try expect(PrefetchPolicy.autoDeferReason(force: true, lowPower: true, constrainedNetwork: true) == nil, "手动 force 应覆盖自动暂缓")
+    try expect(PrefetchDeferReason.lowPower.statusText == "低电量模式下已暂停自动缓存", "低电量提示文案错误")
+    try expect(PrefetchDeferReason.lowData.statusText == "低数据模式下已暂停自动缓存", "低数据提示文案错误")
 }
 
 @main

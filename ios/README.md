@@ -94,9 +94,9 @@ cd ios && xcodegen
 | `Glass.swift` | 悬浮块的玻璃背景（iOS 26 使用系统液态玻璃，更早的系统使用 `.ultraThinMaterial`） |
 | `SigningExpiry.swift` | 免费签名到期时间 |
 | `AppShortcuts.swift` | Siri、聚焦和操作按钮里可直接使用的快捷指令 |
-| `RemoteSessionDemo.swift` | Debug 构建的演示数据（`-demo*` 启动参数，截图用） |
+| `RemoteSessionDemo.swift` | Debug 构建的演示数据与小组件预览页（`-demo*` 启动参数，截图用） |
 | `Shared/APIClient.swift` / `Shared/Models.swift` | 接口客户端 / 数据结构（App 和小组件共用） |
-| `Shared/CoreLogic.swift` | 纯逻辑模块：离线队列演进、图片缓存淘汰、小组件缓存池清理、断线重连退避与幻灯片播放规则（可脱离 Xcode 由 `go test` 编译运行单测） |
+| `Shared/CoreLogic.swift` | 纯逻辑模块：离线队列演进、图片缓存淘汰、小组件缓存池清理、断线重连退避、预览手势与幻灯片规则、预取策略（随 `go test` 在 macOS 上直接编译运行单测） |
 | `Shared/MacRelocator.swift` | Mac 局域网地址变化时按 Bonjour `sid` 自动发现新地址并更新连接（App、小组件、快捷指令共用） |
 | `Shared/SharedKeychain.swift` | 共享钥匙串：令牌、`CurrentMac` |
 | `Shared/Intents.swift` | 换一批 / 停止 / 状态三个 App Intent（快捷指令和小组件按钮使用） |
@@ -106,12 +106,4 @@ cd ios && xcodegen
 | `../ShiJingWidget/ShiJingWidget.swift` | 两种小组件（「拾景」/「拾景壁纸」）、控制中心按钮、时间线和离线缓存 |
 | `../ShiJingWidget/WidgetViews.swift` | 小组件各尺寸的界面（App 的 Debug 构建也编译它，供 `-demoWidgets` 演示页使用） |
 
-没有安装 Xcode 时，可以用命令行工具做类型检查。iOS 专有的修饰符包在 `#if os(iOS)` 里，所以能用 macOS SDK 检查：
-
-```bash
-cd ios/ShiJing
-swiftc -typecheck -swift-version 5 -parse-as-library -target arm64-apple-macos15 \
-  -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk *.swift Shared/*.swift
-```
-
-需要使用 26.x 的 SDK：27.x 的 SwiftUI 把 `@State` 改成了宏，命令行工具里缺少对应的宏插件。
+日常验证与构建请使用 Xcode（`xcodebuild test` / `xcodebuild build`）；脱离 Xcode 时，`Shared/Models.swift`、`Shared/APIClient.swift` 与 `Shared/CoreLogic.swift` 仍随 `cd desktop && go test ./...` 在 macOS 上自动编译并运行契约与纯逻辑单测。

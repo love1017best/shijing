@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import UIKit
-#endif
 
 /// 全屏幻灯片模式：从概览横幅点击进入，纯黑背景配交叉淡入淡出切图，
 /// 左下角常驻液态玻璃时钟与文件名卡片（点击跳转到常规大图预览进行整理），
@@ -23,7 +21,7 @@ struct SlideshowView: View {
     @AppStorage("slideshowKeepAwake") var keepAwake = true
 
     @State var current: String
-    @State private var shownImage: PlatformImage?
+    @State private var shownImage: UIImage?
     @State private var loadFailed = false
     @State private var wallNames: [String] = []
     @State private var order: [String] = []
@@ -102,7 +100,7 @@ struct SlideshowView: View {
                 ZStack {
                     Color.black
                     if let img = shownImage {
-                        Image(platformImage: img)
+                        Image(uiImage: img)
                             .resizable()
                             .aspectRatio(contentMode: shouldFill ? .fill : .fit)
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -250,10 +248,8 @@ struct SlideshowView: View {
             if orientation != windowOrientation { windowOrientation = orientation }
         }.allowsHitTesting(false))
         .preferredColorScheme(.dark)
-        .statusBarHiddenCompat(!showHUD || layout.hideStatusBarInLandscape)
-        #if os(iOS)
+        .statusBarHidden(!showHUD || layout.hideStatusBarInLandscape)
         .persistentSystemOverlays(showHUD ? .automatic : .hidden)
-        #endif
         .onAppear {
             session.coverDepth += 1
             let names = session.walls.map(\.name)
@@ -450,15 +446,11 @@ struct SlideshowView: View {
     // MARK: - 防息屏与图片桥接
 
     private func syncIdleTimer() {
-        #if os(iOS)
         let active = playing && keepAwake && scenePhase == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled
         setIdleTimerDisabled(active)
-        #endif
     }
 
     private func setIdleTimerDisabled(_ disabled: Bool) {
-        #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = disabled
-        #endif
     }
 }

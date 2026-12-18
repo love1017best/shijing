@@ -1,12 +1,5 @@
 import SwiftUI
-
-#if os(iOS)
 import UIKit
-typealias PlatformImage = UIImage
-#else
-import AppKit
-typealias PlatformImage = NSImage
-#endif
 
 /// 壁纸图片的内存缓存和加载：同一张同时只请求一次，缩略图和大图分开存。
 ///
@@ -22,16 +15,16 @@ final class ImageStore {
 
     private final class InflightLoad {
         let id = UUID()
-        let task: Task<PlatformImage?, Never>
+        let task: Task<UIImage?, Never>
         var waiters: Set<UUID> = []
-        init(task: Task<PlatformImage?, Never>) {
+        init(task: Task<UIImage?, Never>) {
             self.task = task
         }
     }
 
     /// 缩略图和大图分池缓存：避免 8–9 张 2732px 大图挤出整屏缩略图；退后台或内存警告时可单独释放大图池。
-    @ObservationIgnored let thumbCache = NSCache<NSString, PlatformImage>()
-    @ObservationIgnored let largeCache = NSCache<NSString, PlatformImage>()
+    @ObservationIgnored let thumbCache = NSCache<NSString, UIImage>()
+    @ObservationIgnored let largeCache = NSCache<NSString, UIImage>()
     @ObservationIgnored private var inflight: [String: InflightLoad] = [:]
     /// 前台图片加载并发上限：快速滑动网格时避免数十张图同时下载解码挤占连接与内存
     @ObservationIgnored private let maxConcurrentLoads = 6
@@ -91,7 +84,6 @@ final class ImageStore {
         largeCache.countLimit = 24
         largeCache.totalCostLimit = 120 << 20
         AppSupport.prepare(Self.rootDiskDir)
-        #if os(iOS)
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -99,7 +91,6 @@ final class ImageStore {
         ) { [weak self] _ in
             Task { @MainActor in self?.purgeLargeMemoryCache() }
         }
-        #endif
         NotificationCenter.default.addObserver(
             forName: .NSProcessInfoPowerStateDidChange,
             object: nil,
@@ -117,7 +108,7 @@ final class ImageStore {
         }
     }
 
-    private func memoryPool(for kind: ImageKind) -> NSCache<NSString, PlatformImage> {
+    private func memoryPool(for kind: ImageKind) -> NSCache<NSString, UIImage> {
         kind.isLarge ? largeCache : thumbCache
     }
 
@@ -133,7 +124,7 @@ final class ImageStore {
     }
 
     /// 已经在内存里的图（不发请求）。
-    func cached(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> PlatformImage? {
+    func cached(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> UIImage? {
         memoryPool(for: kind).object(forKey: key(session, name, kind) as NSString)
     }
 
@@ -190,7 +181,7 @@ final class ImageStore {
 
     /// 读一张图：内存 → 磁盘 →（有原图就本地缩）→ 在线时下载并写盘。
     /// 连不上电脑时只认磁盘上有的，不干等网络超时；所有等待视图都取消时中止底层任务。
-    func load(_ session: RemoteSession, _ name: String, _ kind: ImageKind) async -> PlatformImage? {
+    func load(_ session: RemoteSession, _ name: String, _ kind: ImageKind) async -> UIImage? {
         let k = key(session, name, kind)
         let pool = memoryPool(for: kind)
         if let img = pool.object(forKey: k as NSString) { return img }
@@ -202,7 +193,7 @@ final class ImageStore {
         } else {
             let demo = demo
             let macID = session.macID.uuidString
-            let t = Task<PlatformImage?, Never> {
+            let t = Task<UIImage?, Never> {
                 guard await self.acquireLoadSlot() else { return nil }
                 defer { self.releaseLoadSlot() }
                 if Task.isCancelled { return nil }
@@ -244,7 +235,7 @@ final class ImageStore {
                     }
                 }
                 if Task.isCancelled { return nil }
-                let img = await Task.detached(priority: .userInitiated) { () -> PlatformImage? in
+                let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     if Task.isCancelled { return nil }
                     if demo { return Self.demoImage(name, large: kind.isLarge) }
                     if let original { return Self.downsampleFile(original, maxPixel: originalWidth) }
@@ -277,25 +268,11 @@ final class ImageStore {
 
     /// 一张图在内存里占多少，按解码后的像素算：2732 宽的大图一张十七八 MB，
     /// 以前一律按 8 MB 计，NSCache 以为还装得下，实际能把 App 撑出内存警告。
-    private nonisolated static func memoryCost(_ img: PlatformImage) -> Int {
-        #if os(iOS)
+    private nonisolated static func memoryCost(_ img: UIImage) -> Int {
         let px = img.size.width * img.scale * img.size.height * img.scale
-        #else
-        let px = img.size.width * img.size.height
-        #endif
         return max(1, Int(px) * 4)
     }
 
-}
-
-extension Image {
-    init(platformImage: PlatformImage) {
-        #if os(iOS)
-        self.init(uiImage: platformImage)
-        #else
-        self.init(nsImage: platformImage)
-        #endif
-    }
 }
 
 /// 一张壁纸图：先用内存里已有的（大图没好时先显示缩略图），没有就去加载。
@@ -304,7 +281,7 @@ struct WallImage: View {
     let wall: Wallpaper
     var kind: ImageKind = .thumb
     var contentMode: ContentMode = .fill
-    @State private var image: PlatformImage?
+    @State private var image: UIImage?
     /// `image` 对应的那张图（Mac + 文件名 + 档位）：网格列数变化（比如首次布局从 2 列变 3 列）
     /// 或列表变更复用视图时，旧的 `load` 任务结束后不会把新位置的图覆写成旧图。
     @State private var loadedKey: String?
@@ -314,7 +291,7 @@ struct WallImage: View {
 
     private var targetKey: String { "\(session.macID.uuidString)|\(wall.name)|\(kind.rawValue)" }
 
-    private var displayed: PlatformImage? {
+    private var displayed: UIImage? {
         if loadedKey == targetKey, let image { return image }
         return ImageStore.shared.cached(session, wall.name, kind) ?? fallback
     }
@@ -322,7 +299,7 @@ struct WallImage: View {
     var body: some View {
         ZStack {
             if let img = displayed {
-                Image(platformImage: img)
+                Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else {
@@ -352,7 +329,7 @@ struct WallImage: View {
     }
 
     /// 大图还没到时先用缩略图垫着。
-    private var fallback: PlatformImage? {
+    private var fallback: UIImage? {
         guard kind.isLarge else { return nil }
         return ImageStore.shared.cached(session, wall.name, kind == .image ? .hero : .image)
             ?? ImageStore.shared.cached(session, wall.name, .thumb)

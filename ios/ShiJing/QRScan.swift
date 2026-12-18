@@ -1,5 +1,7 @@
+@preconcurrency import AVFoundation
 import Foundation
 import SwiftUI
+import UIKit
 
 /// 扫电脑上「设置 › 手机遥控 › 扫码配对」显示的二维码。
 /// 二维码里是 `shijing://pair?h=<IP>&p=<端口>&c=<配对码>`：扫到就拿配对码直接提交，
@@ -52,7 +54,7 @@ struct QRScanView: View {
                 .allowsHitTesting(error != nil && !busy)
             }
             .navigationTitle("扫描二维码")
-            .iOSInlineTitle()
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
@@ -101,10 +103,6 @@ struct QRScanView: View {
         }
     }
 }
-
-#if os(iOS)
-@preconcurrency import AVFoundation
-import UIKit
 
 /// 相机取景 + 二维码识别。扫到第一个二维码就停住，交给外面去配对。
 private struct QRScannerRepresentable: UIViewControllerRepresentable {
@@ -255,10 +253,3 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         }
     }
 }
-#else
-/// Mac 上做类型检查时用的占位（相机取景只在 iPhone 上有）。
-private struct QRScannerRepresentable: View {
-    let onCode: (String) -> Void
-    var body: some View { Text("只在 iPhone 上可用") }
-}
-#endif

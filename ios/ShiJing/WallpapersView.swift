@@ -74,7 +74,7 @@ struct WallGrid: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .fullScreenCoverCompat(item: $previewing) { w in
+        .fullScreenCover(item: $previewing) { w in
             WallPreview(session: session, startName: w.name)
         }
     }
@@ -266,7 +266,7 @@ struct AllWallpapersView: View {
             }
         }
         .navigationTitle(title(count: list.count))
-        .iOSInlineTitle()
+        .navigationBarTitleDisplayMode(.inline)
         .searchableAdaptive(text: $query, prompt: "搜索文件名", alwaysVisible: !compactHeight)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -281,7 +281,7 @@ struct AllWallpapersView: View {
         .safeAreaInset(edge: .bottom) {
             if selecting { selectBar }
         }
-        .fullScreenCoverCompat(item: $previewing) { w in
+        .fullScreenCover(item: $previewing) { w in
             WallPreview(session: session, startName: w.name)
         }
         .onAppear {

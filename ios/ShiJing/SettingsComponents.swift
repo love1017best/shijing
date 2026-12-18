@@ -209,3 +209,72 @@ extension View {
         }
     }
 }
+
+/// 三栏分段翻页容器（设置页与记录页共用）：
+/// 常规高度下在导航栏下方铺整宽分段条（内容最宽 680 居中），普通 iPhone 矮横屏收进导航栏中间释放列表空间；
+/// 左右滑动可切换页面，且只构建当前栏、相邻栏与访问过的栏，避免离屏页随高频状态重建。
+struct SegmentedPagerView<GroupID: RawRepresentable & Hashable, PageContent: View>: View where GroupID.RawValue == String {
+    let groups: [GroupID]
+    let pickerLabel: String
+    @Binding var selection: String
+    let title: (GroupID) -> String
+    @ViewBuilder let content: (GroupID) -> PageContent
+
+    @State private var seenGroups: Set<String> = []
+    @Environment(\.isTabActive) private var tabActive
+    @Environment(\.verticalSizeClass) private var vSizeClass
+    private var compactHeight: Bool { vSizeClass == .compact }
+
+    var body: some View {
+        TabView(selection: $selection) {
+            ForEach(groups, id: \.rawValue) { g in
+                Group {
+                    if builtGroups.contains(g.rawValue) { content(g) }
+                }
+                .environment(\.isTabActive, tabActive && selection == g.rawValue)
+                .tag(g.rawValue)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .onChange(of: selection) { _, new in seenGroups.insert(new) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !compactHeight {
+                segmentedPicker
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
+            }
+        }
+        .toolbar {
+            if compactHeight {
+                ToolbarItem(placement: .principal) {
+                    segmentedPicker
+                        .frame(maxWidth: 420)
+                }
+            }
+        }
+    }
+
+    private var segmentedPicker: some View {
+        Picker(pickerLabel, selection: $selection) {
+            ForEach(groups, id: \.rawValue) { g in
+                Text(title(g)).tag(g.rawValue)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    /// 当前栏和左右邻居先构建好（滑过去不会空一帧），更远且从未显示过的先留空。
+    private var builtGroups: Set<String> {
+        var s = seenGroups
+        if let i = groups.firstIndex(where: { $0.rawValue == selection }) {
+            s.insert(selection)
+            if i > 0 { s.insert(groups[i - 1].rawValue) }
+            if i + 1 < groups.count { s.insert(groups[i + 1].rawValue) }
+        }
+        return s
+    }
+}
+

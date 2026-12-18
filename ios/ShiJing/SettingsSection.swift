@@ -15,12 +15,8 @@ struct SettingsPage: View {
     @State private var customResolution = false
     /// 设置分三类：mac = 电脑上的拾景（遥控改的），phone = 这台手机（离线缓存等），about = 版本和签名
     @AppStorage("settingsGroup") private var groupRaw = "mac"
-    /// 显示过的栏：没显示过的不构建内容（电脑状态每秒推一次，三页 List 不必一起重建）
-    @State private var seenGroups: Set<String> = []
     @State private var confirmCancelAllPending = false
-    @Environment(\.isTabActive) private var tabActive
-    @Environment(\.verticalSizeClass) private var vSizeClass
-    private var compactHeight: Bool { vSizeClass == .compact }
+
     var body: some View {
         Group {
             if let slice = session.settingsSlice {
@@ -52,22 +48,11 @@ struct SettingsPage: View {
             if ProcessInfo.processInfo.arguments.contains("-demoPhoneGroup") { groupRaw = SettingsGroup.phone.rawValue }
             #endif
         }
-        // 竖屏与常规高度下，三栏切换放在导航栏下面一条整宽栏里（窄导航栏中间放不下三个中文标签）；
-        // 普通 iPhone 矮横屏（verticalSizeClass == .compact）导航栏够宽而纵向极矮，收进导航栏中间释放 ~48pt 列表空间。
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if showsPager && !compactHeight { groupPicker }
-        }
         .onDisappear {
             flushPendingEdits()
             customResolution = false
         }
         .toolbar {
-            if showsPager && compactHeight {
-                ToolbarItem(placement: .principal) {
-                    segmentedPicker
-                        .frame(maxWidth: 420)
-                }
-            }
             if session.savingSettings {
                 ToolbarItem(placement: .automatic) { ProgressView() } // 正在把改动发给电脑
             }
@@ -88,68 +73,29 @@ struct SettingsPage: View {
         return nil
     }
 
-    private var segmentedPicker: some View {
-        Picker("设置分类", selection: $groupRaw) {
-            Text("电脑上的拾景").tag(SettingsGroup.mac.rawValue)
-            Text(ThisDevice.label).tag(SettingsGroup.phone.rawValue)
-            Text("关于").tag(SettingsGroup.about.rawValue)
-        }
-        .pickerStyle(.segmented)
-    }
-
-    /// 三栏切换：整宽一条，内容最宽 680 居中，和下面列表的内容对齐。
-    private var groupPicker: some View {
-        segmentedPicker
-            .frame(maxWidth: 680)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(.bar)
-    }
-
-    /// 三栏分页才要切换控件；截图用的单页（-demoOfflineCache 这些）不显示。
-    private var showsPager: Bool {
-        guard let slice = session.settingsSlice else { return false }
-        #if DEBUG
-        if demoPage(slice) != nil { return false }
-        #endif
-        return true
-    }
-
     /// 三栏并排，左右滑也能切换（分段控件和翻页用同一个 selection）。
     private func pager(_ state: RemoteSession.SettingsSlice) -> some View {
-        TabView(selection: $groupRaw) {
-            page(builtGroups.contains(SettingsGroup.mac.rawValue)) { macContent(state) }
-                .environment(\.isTabActive, tabActive && groupRaw == SettingsGroup.mac.rawValue)
-                .tag(SettingsGroup.mac.rawValue)
-            page(builtGroups.contains(SettingsGroup.phone.rawValue)) { phoneContent(state) }
-                .environment(\.isTabActive, tabActive && groupRaw == SettingsGroup.phone.rawValue)
-                .tag(SettingsGroup.phone.rawValue)
-            page(builtGroups.contains(SettingsGroup.about.rawValue)) { aboutContent(state) }
-                .environment(\.isTabActive, tabActive && groupRaw == SettingsGroup.about.rawValue)
-                .tag(SettingsGroup.about.rawValue)
+        SegmentedPagerView(
+            groups: SettingsGroup.allCases,
+            pickerLabel: "设置分类",
+            selection: $groupRaw,
+            title: { g in
+                switch g {
+                case .mac: "电脑上的拾景"
+                case .phone: ThisDevice.label
+                case .about: "关于"
+                }
+            }
+        ) { g in
+            List {
+                switch g {
+                case .mac: macContent(state)
+                case .phone: phoneContent(state)
+                case .about: aboutContent(state)
+                }
+            }
+            .contentWidthCap(max: 680)
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .onChange(of: groupRaw) { _, new in seenGroups.insert(new) }
-    }
-
-    /// 当前栏和左右邻居先构建好（滑过去不会空一帧），更远、也从没显示过的先留空。
-    private var builtGroups: Set<String> {
-        let order = [SettingsGroup.mac.rawValue, SettingsGroup.phone.rawValue, SettingsGroup.about.rawValue]
-        var s = seenGroups
-        if let i = order.firstIndex(of: groupRaw) {
-            s.insert(order[i])
-            if i > 0 { s.insert(order[i - 1]) }
-            if i + 1 < order.count { s.insert(order[i + 1]) }
-        }
-        return s
-    }
-
-    private func page<Content: View>(_ built: Bool, @ViewBuilder content: () -> Content) -> some View {
-        List {
-            if built { content() }
-        }
-        .contentWidthCap(max: 680)
     }
 
     #if DEBUG
@@ -570,7 +516,7 @@ struct SettingsPage: View {
 }
 
 /// 设置页的三栏：电脑上的拾景（遥控改的）/ 这台手机（离线缓存等）/ 关于（版本、签名）。
-enum SettingsGroup: String {
+enum SettingsGroup: String, CaseIterable {
     case mac, phone, about
 }
 

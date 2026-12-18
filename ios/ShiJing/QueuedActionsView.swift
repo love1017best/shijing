@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 「待处理操作」：离线时在壁纸上点的整理都记在这里。
 /// 单独一页，每条带缩略图预览：点图看大图，「删除原图」逐张（或全部）确认后才会真的删；
@@ -170,14 +171,14 @@ private struct QueuedPreviewSheet: View {
     let session: RemoteSession
     let action: RemoteSession.OfflineAction
     @Environment(\.dismiss) private var dismiss
-    @State private var image: PlatformImage?
+    @State private var image: UIImage?
     @State private var failed = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let image {
-                Image(platformImage: image).resizable().scaledToFit()
+                Image(uiImage: image).resizable().scaledToFit()
             } else if failed {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)

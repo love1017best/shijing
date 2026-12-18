@@ -36,7 +36,7 @@ struct PreviewCanvas: View {
     @GestureState private var isDragging = false
     @GestureState private var isPinching = false
     /// 后台预模糊好的低分辨率氛围背景图，避免手势帧上实时执行全屏 `.blur(radius: 40)`
-    @State private var backdrop: PlatformImage?
+    @State private var backdrop: UIImage?
     @Environment(\.scenePhase) private var scenePhase
 
     private var walls: [Wallpaper] { session.walls }
@@ -51,7 +51,7 @@ struct PreviewCanvas: View {
             ZStack {
                 Color.black
                 if let backdrop {
-                    Image(platformImage: backdrop)
+                    Image(uiImage: backdrop)
                         .resizable()
                         .scaledToFill()
                         .frame(width: size.width, height: size.height)
@@ -159,7 +159,7 @@ struct PreviewCanvas: View {
         .task(id: current) {
             let name = current
             let store = ImageStore.shared
-            let thumb: PlatformImage?
+            let thumb: UIImage?
             if let img = store.cached(session, name, .thumb) {
                 thumb = img
             } else {

@@ -63,21 +63,8 @@ func (a *app) view(c *ui.Context) {
 		ui.Box(c).Fill().Background(pageBg(t)).Children(func() {
 			a.topBackdrop(c, t)
 			const topDrag = float32(60)
-			const topPad = topDrag + 6
-			// 滚动容器同样用 Absolute() 叠在 topBackdrop 之上：MyGo 中所有 Absolute 子元素都在普通流之上绘制，
-			// 若 sc 不用 Absolute 包裹，Height(112) 的 topBackdrop 会盖在页面顶部标题之上。
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Children(func() {
-				sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
-				a.viewH, a.viewW = sc.LayoutBounds().H-topPad, sc.LayoutBounds().W
-				sc.Children(func() {
-					col := ui.Column(c).Padding(topPad, 36, 32, 36).Gap(22)
-					a.pageColumn(c, col)
-				})
-				// 顶部悬浮导航底边在 y=50，软渐隐覆盖 y=0..60（高出胶囊 10pt），未滚动时不压到 y=66 起步的页面标题
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).PassThrough().
-					Material(glass.ScrollEdge{Background: pageBg(t)})
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
-			})
+			// 顶部悬浮导航底边在 y=50，软渐隐覆盖 y=0..60（高出胶囊 10pt），未滚动时不压到 y=66 起步的页面标题
+			a.renderScrollContent(c, t, 0, topDrag, topDrag)
 			a.floatingTopNav(c)
 		})
 	} else if glassSide {
@@ -92,18 +79,7 @@ func (a *app) view(c *ui.Context) {
 			if c.TitleBar().Height > 0 {
 				topDrag = 36
 			}
-			topPad := topDrag + 6
-			ui.Box(c).Absolute().Top(0).Left(sidebarWidth + sidebarInset).Right(0).Bottom(0).Children(func() {
-				sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
-				a.viewH, a.viewW = sc.LayoutBounds().H-topPad, sc.LayoutBounds().W
-				sc.Children(func() {
-					col := ui.Column(c).Padding(topPad, 36, 32, 36).Gap(22)
-					a.pageColumn(c, col)
-				})
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag + 4).PassThrough().
-					Material(glass.ScrollEdge{Background: pageBg(t)})
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
-			})
+			a.renderScrollContent(c, t, sidebarWidth+sidebarInset, topDrag, topDrag+4)
 
 			// 3. 悬浮液态玻璃侧边栏：浮在延伸背景与内容层之上，依赖光学折射边缘与 1px 高光细边建立层次，不叠人工投影
 			ui.Themed(c, sidebarGlassTheme(t)).Absolute().
@@ -382,6 +358,37 @@ func (a *app) floatingTopNav(c *ui.Context) {
 	})
 }
 
+// renderScrollContent 绘制叠在背景延伸层之上的主内容滚动区，附带顶部 ScrollEdge 渐隐与窗口拖拽条。
+// MyGo 中所有 Absolute 子元素都在普通流之上绘制，滚动容器必须用 Absolute 包裹以免被 backdrop 遮盖。
+func (a *app) renderScrollContent(c *ui.Context, t *ui.Theme, leftInset, topDrag, edgeHeight float32) {
+	topPad := topDrag + 6
+	ui.Box(c).Absolute().Top(0).Left(leftInset).Right(0).Bottom(0).Children(func() {
+		sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
+		a.viewH, a.viewW = sc.LayoutBounds().H-topPad, sc.LayoutBounds().W
+		sc.Children(func() {
+			col := ui.Column(c).Padding(topPad, 36, 32, 36).Gap(22)
+			a.pageColumn(c, col)
+		})
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(edgeHeight).PassThrough().
+			Material(glass.ScrollEdge{Background: pageBg(t)})
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
+	})
+}
+
+func (a *app) sidebarCollapseButton(c *ui.Context, t *ui.Theme, radius float32) {
+	collapse := ui.ButtonBase(c).Size(26, 26).Radius(radius).Center().
+		Label("收起侧边栏").Tooltip("收起侧边栏（⌥⌘S）").Cursor(ui.CursorPointer)
+	if collapse.Hovered() {
+		collapse.Background(t.SurfaceHover)
+	}
+	collapse.Children(func() {
+		ui.Icon(c, iconPanelLeft).FontSize(14).TextColor(t.TextMuted)
+	})
+	if collapse.Clicked() {
+		a.toggleSidebar()
+	}
+}
+
 // glassSidebar 是 macOS 26 / 27 液态玻璃侧边栏：红绿灯下方精简为轻量分区标题与通透胶囊导航项，
 // 选中态使用柔和半透明着色胶囊 + 强调色图标，未选中项采用克制单色图标。
 func (a *app) glassSidebar(c *ui.Context) {
@@ -389,17 +396,7 @@ func (a *app) glassSidebar(c *ui.Context) {
 	ui.Box(c).Height(a.sidebarTopSpace(c)).Shrink(0).DragWindow()
 	ui.Row(c).Padding(0, 10, 8, 14).AlignItems(ui.Center).DragWindow().Children(func() {
 		ui.Text(c, appName).FontSize(12).Bold().TextColor(t.TextMuted).Grow(1).SingleLine()
-		collapse := ui.ButtonBase(c).Size(26, 26).Radius(8).Center().
-			Label("收起侧边栏").Tooltip("收起侧边栏（⌥⌘S）").Cursor(ui.CursorPointer)
-		if collapse.Hovered() {
-			collapse.Background(t.SurfaceHover)
-		}
-		collapse.Children(func() {
-			ui.Icon(c, iconPanelLeft).FontSize(14).TextColor(t.TextMuted)
-		})
-		if collapse.Clicked() {
-			a.toggleSidebar()
-		}
+		a.sidebarCollapseButton(c, t, 8)
 	})
 	entries := a.navEntries(c, t)
 	activeWin := c.WindowActive()
@@ -465,17 +462,7 @@ func (a *app) sidebar(c *ui.Context) {
 			ui.Text(c, appName).FontSize(16).Bold()
 			ui.Text(c, "壁纸采样").FontSize(11).TextColor(t.TextMuted)
 		})
-		collapse := ui.ButtonBase(c).Size(26, 26).Radius(7).Center().
-			Label("收起侧边栏").Tooltip("收起侧边栏（⌥⌘S）").Cursor(ui.CursorPointer)
-		if collapse.Hovered() {
-			collapse.Background(t.SurfaceHover)
-		}
-		collapse.Children(func() {
-			ui.Icon(c, iconPanelLeft).FontSize(14).TextColor(t.TextMuted)
-		})
-		if collapse.Clicked() {
-			a.toggleSidebar()
-		}
+		a.sidebarCollapseButton(c, t, 7)
 	})
 
 	entries := a.navEntries(c, t)

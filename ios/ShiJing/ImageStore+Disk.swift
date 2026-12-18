@@ -1,10 +1,6 @@
 import Foundation
 import ImageIO
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 // MARK: - 磁盘缓存、占用统计与图片解码
 
@@ -203,7 +199,6 @@ extension ImageStore {
     /// 验证「离线时从磁盘读图」链路能够正常工作。
     func seedDiskCache(macID: String, names: [String], hero: String?) {
         demo = false
-        #if os(iOS) // NSImage 没有 jpegData，macOS 上的类型检查不用这段
         // 只种网格里看得见的那几张：这一步是同步的，种太多启动会卡好几秒
         for n in names {
             guard let img = Self.demoImage(n, large: false),
@@ -226,7 +221,6 @@ extension ImageStore {
                   let data = img.jpegData(compressionQuality: 0.8) else { continue }
             Self.writeDisk(macID, n, .original, data)
         }
-        #endif
     }
     #endif
 
@@ -273,17 +267,13 @@ extension ImageStore {
     }
 
     /// 在后台线程解码好，显示时不卡主线程。
-    nonisolated static func decode(_ data: Data) -> PlatformImage? {
-        #if os(iOS)
-        return UIImage(data: data)?.preparingForDisplay()
-        #else
-        return NSImage(data: data)
-        #endif
+    nonisolated static func decode(_ data: Data) -> UIImage? {
+        UIImage(data: data)?.preparingForDisplay()
     }
 
     /// 按最长边缩小解码：设置里存过原图、但这一批的预览图还没缓存时，用原图缩到展示尺寸，
     /// 别整张解进内存（几千万像素的原图直接解码要几百 MB，还可能失败）。顺带按 EXIF 转正。
-    nonisolated static func downsampleFile(_ url: URL, maxPixel: Int) -> PlatformImage? {
+    nonisolated static func downsampleFile(_ url: URL, maxPixel: Int) -> UIImage? {
         let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let src = CGImageSourceCreateWithURL(url as CFURL, srcOpts) else { return nil }
         let opts: [CFString: Any] = [
@@ -293,17 +283,12 @@ extension ImageStore {
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        #if os(iOS)
         return UIImage(cgImage: cg, scale: 1, orientation: .up)
-        #else
-        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        #endif
     }
 
     /// 后台一次性生成大图预览的静态模糊氛围背景（缩到 64px 宽 + 3 趟可分离盒式模糊），
     /// 避免在 60–120Hz 手势帧上对全屏 3x 视图执行实时 `.blur(radius: 40)`。
-    nonisolated static func blurredBackdrop(from image: PlatformImage) -> PlatformImage? {
-        #if os(iOS)
+    nonisolated static func blurredBackdrop(from image: UIImage) -> UIImage? {
         guard let cg = image.cgImage else { return image }
         let sw = cg.width, sh = cg.height
         guard sw > 0, sh > 0 else { return image }
@@ -375,14 +360,10 @@ extension ImageStore {
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
               ) else { return image }
         return UIImage(cgImage: outCG, scale: 1, orientation: .up)
-        #else
-        return image
-        #endif
     }
 
     /// 演示用的风景色块：按文件名挑颜色，上深下浅，画一道山的轮廓。
-    nonisolated static func demoImage(_ name: String, large: Bool) -> PlatformImage? {
-        #if os(iOS)
+    nonisolated static func demoImage(_ name: String, large: Bool) -> UIImage? {
         var h: UInt32 = 2166136261
         for b in name.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
         let hue = CGFloat(h % 360) / 360
@@ -406,8 +387,5 @@ extension ImageStore {
             UIColor(hue: hue, saturation: 0.5, brightness: 0.25, alpha: 0.85).setFill()
             path.fill()
         }
-        #else
-        return nil
-        #endif
     }
 }

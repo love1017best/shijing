@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import UIKit
-#endif
 
 // 三种操作的说法和桌面端 preview.go 的 act* 一致：「移出」只删壁纸文件夹里那份，「删除原图」才动图库。
 enum WallAction {
@@ -149,38 +147,6 @@ extension View {
             }
         }
     }
-
-    /// iOS 用全屏弹层，Mac 上做类型检查时退回普通弹层。
-    @ViewBuilder
-    func fullScreenCoverCompat<Item: Identifiable, Content: View>(
-        item: Binding<Item?>,
-        onDismiss: (() -> Void)? = nil,
-        @ViewBuilder content: @escaping (Item) -> Content
-    ) -> some View {
-        #if os(iOS)
-        fullScreenCover(item: item, onDismiss: onDismiss, content: content)
-        #else
-        sheet(item: item, onDismiss: onDismiss, content: content)
-        #endif
-    }
-
-    @ViewBuilder
-    func fullScreenCoverCompat<Content: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
-        #if os(iOS)
-        fullScreenCover(isPresented: isPresented, content: content)
-        #else
-        sheet(isPresented: isPresented, content: content)
-        #endif
-    }
-
-    @ViewBuilder
-    func statusBarHiddenCompat(_ hidden: Bool) -> some View {
-        #if os(iOS)
-        statusBarHidden(hidden)
-        #else
-        self
-        #endif
-    }
 }
 
 /// 「撤销移出」：放回最近一次移出的那张（和电脑上 ⌘Z 是同一个撤销栈）。
@@ -307,7 +273,6 @@ enum SharePresenter {
     /// iOS 26 起系统把分享面板换成了自己居中的一块玻璃卡片，锚点会被它重置、指不过去（试过
     /// sourceView/sourceRect/sourceItem、单独包一层普通视图控制器，都是弹在屏幕中间），只能这样。
     static func present(_ items: [Any], anchor: CGRect? = nil, onFinish: (() -> Void)? = nil) {
-        #if os(iOS)
         guard let scene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive }),
@@ -332,20 +297,14 @@ enum SharePresenter {
             }
         }
         top.present(vc, animated: true)
-        #else
-        _ = (items, anchor)
-        onFinish?()
-        #endif
     }
 
-    #if os(iOS)
     /// 最上层那个视图控制器（预览、弹层可能已经叠了好几层）
     private static func topmost(_ vc: UIViewController?) -> UIViewController? {
         var top = vc
         while let p = top?.presentedViewController { top = p }
         return top
     }
-    #endif
 }
 
 /// 「已存到相册」这类一闪而过的提示。

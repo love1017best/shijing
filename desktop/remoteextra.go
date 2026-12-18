@@ -8,7 +8,6 @@ package main
 //   - 删除记录直接读日志文件（不用主线程）；日志、不再选名单在主线程上读。
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -211,13 +210,7 @@ func (rs *remoteServer) handleLog(w http.ResponseWriter, r *http.Request, _ stri
 	if lines == nil {
 		lines = []string{}
 	}
-	body, err := json.Marshal(map[string]any{"lines": lines})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "序列化日志失败")
-		return
-	}
-	body = append(body, '\n')
-	writeJSONBytesWithETag(w, r, body)
+	writeJSONWithETag(w, r, map[string]any{"lines": lines}, "序列化日志失败")
 }
 
 // handleUndo 撤销最近一次移出（电脑上 ⌘Z 的同一个操作）。
@@ -270,13 +263,7 @@ func (rs *remoteServer) handleExcluded(w http.ResponseWriter, r *http.Request, _
 	}) {
 		return
 	}
-	body, err := json.Marshal(map[string]any{"items": list})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "序列化名单失败")
-		return
-	}
-	body = append(body, '\n')
-	writeJSONBytesWithETag(w, r, body)
+	writeJSONWithETag(w, r, map[string]any{"items": list}, "序列化名单失败")
 }
 
 // handleExcludedAdd 把原图加进「不再选」名单：手机离线时点了「不再选它」，
@@ -375,10 +362,7 @@ func (rs *remoteServer) handleDeletions(w http.ResponseWriter, r *http.Request, 
 	if st, err := os.Stat(rs.a.paths.DeleteLog); err == nil {
 		etag = fmt.Sprintf(`"%x-%x"`, st.Size(), st.ModTime().UnixNano())
 	}
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "no-cache")
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
+	if writeNotModifiedOrETag(w, r, etag) {
 		return
 	}
 
@@ -397,12 +381,11 @@ func (rs *remoteServer) handleDeletions(w http.ResponseWriter, r *http.Request, 
 		items = append(items, remoteDeletion{At: unixSec(d.At), Name: filepath.Base(d.Path), Dir: tildify(filepath.Dir(d.Path)), Reason: d.Reason})
 	}
 	byFilter, manual := core.CountDeletions(recs)
-	body, err := json.Marshal(map[string]any{"total": len(recs), "filter": byFilter, "manual": manual, "items": items})
+	body, err := marshalJSONLine(map[string]any{"total": len(recs), "filter": byFilter, "manual": manual, "items": items})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "序列化删除记录失败")
 		return
 	}
-	body = append(body, '\n')
 
 	rs.deletionsMu.Lock()
 	rs.deletionsETag = etag
