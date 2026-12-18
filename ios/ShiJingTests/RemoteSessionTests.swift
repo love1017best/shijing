@@ -310,4 +310,73 @@ final class RemoteSessionTests: XCTestCase {
         RemoteSession.clearQueue(session.macID)
         XCTAssertTrue(HiddenWalls.load(macKey: key).isEmpty)
     }
+
+    func testBlockingProgressDisplayTitleAndFraction() {
+        let single = SessionFeedback.BlockingProgress(title: "正在删除原图", detail: "a.jpg")
+        XCTAssertEqual(single.displayTitle, "正在删除原图…")
+        XCTAssertNil(single.fraction)
+
+        let singleOfOne = SessionFeedback.BlockingProgress(title: "正在删除原图", detail: "a.jpg", completed: 0, total: 1)
+        XCTAssertEqual(singleOfOne.displayTitle, "正在删除原图…")
+        XCTAssertEqual(singleOfOne.fraction, 0)
+
+        let batchStart = SessionFeedback.BlockingProgress(title: "正在删除原图", detail: "a.jpg", completed: 0, total: 4)
+        XCTAssertEqual(batchStart.displayTitle, "正在删除原图（1 / 4）…")
+        XCTAssertEqual(batchStart.fraction, 0)
+
+        let batchMid = SessionFeedback.BlockingProgress(title: "正在删除原图", detail: "c.jpg", completed: 2, total: 4)
+        XCTAssertEqual(batchMid.displayTitle, "正在删除原图（3 / 4）…")
+        XCTAssertEqual(batchMid.fraction, 0.5)
+
+        let batchOverflow = SessionFeedback.BlockingProgress(title: "正在删除原图", detail: "d.jpg", completed: 5, total: 4)
+        XCTAssertEqual(batchOverflow.displayTitle, "正在删除原图（4 / 4）…")
+        XCTAssertEqual(batchOverflow.fraction, 1)
+    }
+
+    func testBlockingInteractionGuardsActionsAndQueue() async {
+        let session = makeSession()
+        let w1 = TestFixtures.makeWall("slow-1.jpg")
+        let w2 = TestFixtures.makeWall("slow-2.jpg")
+        session.connection = .live
+        session.state = TestFixtures.makeState(running: false, undoName: "prev.jpg")
+        session.walls = [w1, w2]
+
+        // 未阻塞时操作可用
+        XCTAssertFalse(session.isBlockingInteraction)
+        for kind in WallActionKind.allCases {
+            XCTAssertTrue(kind.isEnabled(session, w1), "\(kind) 在未阻塞时应可用")
+        }
+
+        // 进入删除原图阻塞态：全部整理操作禁用，重入调用被拦截
+        session.blockingProgress = .init(title: "正在删除原图", detail: w1.name)
+        XCTAssertTrue(session.isBlockingInteraction)
+        for kind in WallActionKind.allCases {
+            XCTAssertFalse(kind.isEnabled(session, w1), "\(kind) 在删除原图阻塞期间必须禁用")
+        }
+
+        let deleteAgain = await session.deleteOriginal(w2)
+        XCTAssertFalse(deleteAgain, "阻塞期间重入 deleteOriginal 应直接返回 false")
+        let removeAgain = await session.removeWallpaper(w2, exclude: false)
+        XCTAssertFalse(removeAgain, "阻塞期间重入 removeWallpaper 应直接返回 false")
+        let batchRemoved = await session.removeWallpapers([w2], exclude: false)
+        XCTAssertEqual(batchRemoved, 0, "阻塞期间重入 removeWallpapers 应返回 0")
+        let undone = await session.undoRemove()
+        XCTAssertNil(undone, "阻塞期间 undoRemove 应返回 nil")
+
+        // 离线队列的取消操作在阻塞期间也不应改变队列
+        session.connection = .offline("离线")
+        session.enqueue(.delete, w2)
+        XCTAssertEqual(session.queued.count, 1)
+        let queuedItem = session.queued[0]
+        session.cancelQueued(queuedItem)
+        XCTAssertEqual(session.queued.count, 1, "阻塞期间 cancelQueued 不应生效")
+        session.cancelAllQueued()
+        XCTAssertEqual(session.queued.count, 1, "阻塞期间 cancelAllQueued 不应生效")
+
+        // 解除阻塞后操作恢复
+        session.blockingProgress = nil
+        XCTAssertFalse(session.isBlockingInteraction)
+        session.cancelAllQueued()
+        XCTAssertTrue(session.queued.isEmpty, "解除阻塞后 cancelAllQueued 应恢复生效")
+    }
 }

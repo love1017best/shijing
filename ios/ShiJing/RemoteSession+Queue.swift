@@ -98,6 +98,7 @@ extension RemoteSession {
     /// 取消一条还没补上的离线操作，那张放回列表原来的位置。
     /// 「不再选」「删除原图」在电脑上也会把那张从壁纸文件夹移出，所以离线时三种都先从列表里去掉了，取消后都要放回去。
     func cancelQueued(_ a: OfflineAction, announce: Bool = true) {
+        guard !isBlockingInteraction else { return }
         let res = OfflineQueueLogic.cancel(id: a.id, walls: &walls, queued: &queued)
         guard res.removed != nil else { return }
         saveQueue()
@@ -109,6 +110,7 @@ extension RemoteSession {
 
     /// 全部取消：记下的操作都撤回，「移出 / 不再选」的那张放回列表。
     func cancelAllQueued() {
+        guard !isBlockingInteraction else { return }
         let count = OfflineQueueLogic.cancelAll(walls: &walls, queued: &queued)
         guard count > 0 else { return }
         saveQueue()
@@ -123,7 +125,7 @@ extension RemoteSession {
     /// 所以先强制拉一份电脑上现在的列表——仍在当前批次的「不再选」按在线逻辑执行移出并加入名单，
     /// 已经换掉的就只按原图路径加进名单。「移出」直接调接口，电脑返回 409（已经不在这批）才算过期。
     func flushOfflineActions() async {
-        guard !flushing, queued.contains(where: { $0.kind != .delete }), connection == .live else { return }
+        guard !flushing, !isBlockingInteraction, queued.contains(where: { $0.kind != .delete }), connection == .live else { return }
         flushing = true
         batchDepth += 1
         defer {
@@ -155,7 +157,9 @@ extension RemoteSession {
                             state = try await client().removeWallpaper(act.name, exclude: false)
                             moved = true
                         } catch APIError.server(let status, let msg)
-                            where (status == 404 || status == 409) && !msg.contains("正在换壁纸") {
+                            where (status == 404 || status == 409)
+                                && !msg.contains("正在换壁纸")
+                                && !msg.contains("正在删除原图") {
                             // 刚拉完列表电脑上又没了（或者已经换了一批）：移出这一步不用做了，
                             // 但「不再选」和批次无关，下面照样按原图路径补进名单
                         }
@@ -184,8 +188,8 @@ extension RemoteSession {
                 case .delete:
                     break // 上面 while 已经跳过了，这里是给编译器看全的
                 }
-            } catch APIError.server(_, let msg) where msg.contains("正在换壁纸") {
-                // 电脑在忙，不是过期：保留在队列里，换完一批时再补
+            } catch APIError.server(_, let msg) where msg.contains("正在换壁纸") || msg.contains("正在删除原图") {
+                // 电脑在忙，不是过期：保留在队列里，稍后再补
                 break
             } catch APIError.server(let status, _) where status == 404 || status == 409 {
                 removeQueued(act.id)
@@ -238,7 +242,16 @@ extension RemoteSession {
     func confirmQueuedDelete(_ a: OfflineAction, refresh: Bool = true, records: Bool = true, save: Bool = true) async -> QueuedDeleteResult {
         guard connection == .live, a.kind == .delete,
               queued.contains(where: { $0.id == a.id }) else { return .cancelled }
+        if refresh {
+            guard !isBlockingInteraction else { return .queued }
+        }
         guard !blockedByRun() else { return .queued }
+        if refresh {
+            blockingProgress = .init(title: "正在删除原图", detail: a.name)
+        }
+        defer {
+            if refresh { blockingProgress = nil }
+        }
         // 离线记下时已经把那张从本地列表去掉了，要先拉一份电脑上现在的列表才知道它还在不在这一批
         if refresh, !(await refreshWalls(force: true)) {
             actionError = "无法连接到电脑，这张先保留，下次再确认"
@@ -267,7 +280,7 @@ extension RemoteSession {
             if records { Task { await refreshRecordsCache() } }
             if refresh { await refreshWalls() }
             return .deleted
-        } catch APIError.server(_, let msg) where msg.contains("正在换壁纸") {
+        } catch APIError.server(_, let msg) where msg.contains("正在换壁纸") || msg.contains("正在删除原图") {
             actionError = msg
             return .queued
         } catch APIError.server(let status, let msg) where status == 404 || status == 409 {
@@ -286,18 +299,23 @@ extension RemoteSession {
 
     /// 一次确认所有还没删的原图（界面上已经弹框确认过）。
     func confirmAllQueuedDeletes() async {
-        guard connection == .live else { return }
+        guard connection == .live, !isBlockingInteraction else { return }
         guard !blockedByRun() else { return }
         let items = queuedDeletes
         guard !items.isEmpty else { return }
+        blockingProgress = .init(title: "正在删除原图", detail: items.first?.name, completed: 0, total: items.count)
         batchDepth += 1
-        defer { batchDepth = max(0, batchDepth - 1) }
+        defer {
+            blockingProgress = nil
+            batchDepth = max(0, batchDepth - 1)
+        }
         guard await refreshWalls(force: true) else {
             actionError = "无法连接到电脑，先不删除，下次再确认"
             return
         }
         var deleted = 0, expired = 0, left = 0
-        for a in items {
+        for (idx, a) in items.enumerated() {
+            blockingProgress = .init(title: "正在删除原图", detail: a.name, completed: idx, total: items.count)
             switch await confirmQueuedDelete(a, refresh: false, records: false, save: false) {
             case .deleted: deleted += 1
             case .expired: expired += 1

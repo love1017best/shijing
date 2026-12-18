@@ -83,6 +83,7 @@ func (a *app) trayProfilesMenu() *mygo.MenuItem {
 	sub := make([]*mygo.MenuItem, 0, len(a.cfg.Profiles)+3)
 	sub = append(sub, &mygo.MenuItem{Label: "切换并换一批", Disabled: true})
 	only := make([]*mygo.MenuItem, 0, len(a.cfg.Profiles))
+	busy := a.running || a.isDeletingOriginal()
 	for _, p := range a.cfg.Profiles {
 		name := p.Name
 		active := name == a.cfg.ActiveProfile
@@ -92,9 +93,13 @@ func (a *app) trayProfilesMenu() *mygo.MenuItem {
 			Label:    name,
 			Subtitle: summary,
 			Checked:  active,
-			Disabled: a.running,
+			Disabled: busy,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.update(func() { a.switchProfileAndRun(name, true) })
+				a.update(func() {
+					if !a.isDeletingOriginal() {
+						a.switchProfileAndRun(name, true)
+					}
+				})
 			},
 		})
 		only = append(only, &mygo.MenuItem{
@@ -102,15 +107,19 @@ func (a *app) trayProfilesMenu() *mygo.MenuItem {
 			Label:    name,
 			Subtitle: summary,
 			Checked:  active,
-			Disabled: a.running,
+			Disabled: busy,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.update(func() { _ = a.applyProfile(name) })
+				a.update(func() {
+					if !a.isDeletingOriginal() {
+						_ = a.applyProfile(name)
+					}
+				})
 			},
 		})
 	}
 	sub = append(sub, mygo.Separator(), &mygo.MenuItem{
 		Label:    "仅切换方案",
-		Disabled: a.running,
+		Disabled: busy,
 		Submenu:  only,
 	})
 	label := "配置方案"
@@ -126,6 +135,9 @@ func (a *app) trayProfilesMenu() *mygo.MenuItem {
 // trayRun 是菜单栏里的「换一批壁纸」：这次要删原图时先把主界面叫出来（确认框在窗口上），
 // 其余情况直接在后台跑，不打开窗口。
 func (a *app) trayRun() {
+	if !a.canRun() {
+		return
+	}
 	if a.willDelete() && !a.skipConfirm && a.showWindow != nil {
 		a.showWindow()
 	}
@@ -159,6 +171,8 @@ func (a *app) trayStatus() []string {
 	switch r := a.last; {
 	case a.running:
 		out = append(out, "正在更换壁纸 · "+a.progressLabel())
+	case a.isDeletingOriginal():
+		out = append(out, "正在删除原图…")
 	case r == nil:
 		out = append(out, "上次运行：尚未运行")
 	case errors.Is(r.err, core.ErrCanceled):

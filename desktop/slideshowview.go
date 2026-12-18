@@ -37,31 +37,36 @@ func (a *app) slideshowOverlay(c *ui.Context) bool {
 	white := ui.RGB(255, 255, 255)
 	inFS := a.isFullScreen != nil && a.isFullScreen()
 
-	// 幻灯片快捷键
-	switch {
-	case c.Shortcut(0, ui.KeyEscape):
-		a.closeSlideshow(true)
-		return false
-	case c.Shortcut(0, ui.KeySpace):
-		a.toggleSlidePlay(now)
-	case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyDown):
-		a.slideStep(1, now)
-		a.touchSlideHUD(now)
-	case c.Shortcut(0, ui.KeyLeft), c.Shortcut(0, ui.KeyUp):
-		a.slideStep(-1, now)
-		a.touchSlideHUD(now)
-	case c.Shortcut(0, ui.KeyF):
-		a.toggleSlideFullScreen(now)
-	case c.Shortcut(0, ui.KeyI):
-		a.slideShowInfo = !a.slideShowInfo
-		a.touchSlideHUD(now)
-		a.saveUIState()
+	// 幻灯片快捷键（正在删除原图时阻断全部操作）
+	if !a.isDeletingOriginal() {
+		switch {
+		case c.Shortcut(0, ui.KeyEscape):
+			a.closeSlideshow(true)
+			return false
+		case c.Shortcut(0, ui.KeySpace):
+			a.toggleSlidePlay(now)
+		case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyDown):
+			a.slideStep(1, now)
+			a.touchSlideHUD(now)
+		case c.Shortcut(0, ui.KeyLeft), c.Shortcut(0, ui.KeyUp):
+			a.slideStep(-1, now)
+			a.touchSlideHUD(now)
+		case c.Shortcut(0, ui.KeyF):
+			a.toggleSlideFullScreen(now)
+		case c.Shortcut(0, ui.KeyI):
+			a.slideShowInfo = !a.slideShowInfo
+			a.touchSlideHUD(now)
+			a.saveUIState()
+		}
 	}
 
 	root := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.RGB(0, 0, 0)).Clip().
 		Label("幻灯片").Focusable().FocusRing(false).AutoFocus().
 		HandleInput(func(ev ui.InputEvent) bool {
+			if a.isDeletingOriginal() {
+				return true
+			}
 			if a.wheelStep(ev, func(d int) {
 				a.slideStep(d, now)
 				a.touchSlideHUD(now)

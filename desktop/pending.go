@@ -26,7 +26,45 @@ type pendingQueueState struct {
 	pendingShown    bool // 「待删除的原图」弹层
 	pendingMu       sync.Mutex
 	pendingCanceled map[string]bool // 后台 RunPending 执行期间被取消的路径
-	deletingWalls   map[string]bool // 正在后台删除 NAS 原图的壁纸路径，防重复点击
+	deletingWalls   map[string]bool // 正在后台删除 NAS 原图的壁纸路径，防重复点击与并发操作
+	deletingName    string          // 当前正在删除的原图文件名，供进度遮罩展示
+}
+
+// isDeletingOriginal 返回当前是否有正在进行的原图删除操作。
+func (a *app) isDeletingOriginal() bool {
+	return len(a.deletingWalls) > 0
+}
+
+// deletingLabel 返回正在删除的壁纸文件名（用于进度提示浮层）。
+func (a *app) deletingLabel() string {
+	if a.deletingName != "" {
+		return a.deletingName
+	}
+	for p := range a.deletingWalls {
+		return filepath.Base(p)
+	}
+	return ""
+}
+
+func (a *app) beginDeletingWall(wall string) {
+	if a.deletingWalls == nil {
+		a.deletingWalls = map[string]bool{}
+	}
+	a.deletingWalls[wall] = true
+	a.deletingName = filepath.Base(wall)
+}
+
+func (a *app) endDeletingWall(wall string) {
+	delete(a.deletingWalls, wall)
+	if len(a.deletingWalls) == 0 {
+		a.deletingName = ""
+	} else if a.deletingName == filepath.Base(wall) {
+		a.deletingName = ""
+		for p := range a.deletingWalls {
+			a.deletingName = filepath.Base(p)
+			break
+		}
+	}
 }
 
 // loadPending 在启动时读队列（main.go 里调）。
@@ -98,7 +136,7 @@ func (a *app) queueDeleteOnly(wall, src string) {
 // maybeProcessPending 尝试执行队列：只在图库目录全都挂上时动手（对着断掉/卡住的卷逐个 stat 会一直卡着），
 // 每次执行前重新校验文件还在、大小和修改时间没变。由每分钟的定时器和挂载状态变化触发。
 func (a *app) maybeProcessPending() {
-	if a.pendingBusy || a.running || len(a.pending) == 0 || a.unmountedCount() > 0 || a.checkingMounts() {
+	if a.pendingBusy || a.running || a.isDeletingOriginal() || len(a.pending) == 0 || a.unmountedCount() > 0 || a.checkingMounts() {
 		return
 	}
 	a.pendingBusy = true

@@ -192,6 +192,8 @@ struct WallPreview: View {
             if orientation != windowOrientation { windowOrientation = orientation }
         }.allowsHitTesting(false))
         .overlay(alignment: .top) { NoticeBubble(text: session.notice).padding(.top, noticeTopPadding) }
+        .overlay { BlockingProgressOverlay(progress: session.blockingProgress) }
+        .interactiveDismissDisabled(session.isBlockingInteraction)
         .presentationBackground(.clear)
         .preferredColorScheme(.dark)
         // 隐藏顶栏底栏时状态栏也藏掉；小屏横放（外屏、普通手机）也一样：系统本来就不显示，
@@ -375,14 +377,23 @@ private struct PreviewCanvas: View {
             .contentShape(Rectangle())
             .gesture(
                 ExclusiveGesture(
-                    TapGesture(count: 2).onEnded { doubleTap() },
+                    TapGesture(count: 2).onEnded {
+                        guard !session.isBlockingInteraction else { return }
+                        doubleTap()
+                    },
                     TapGesture().onEnded {
+                        guard !session.isBlockingInteraction else { return }
                         withAnimation(.easeOut(duration: 0.2)) { chrome.toggle() }
                     }
                 )
             )
             .simultaneousGesture(dragGesture(size))
             .simultaneousGesture(magnifyGesture(size))
+        }
+        .onChange(of: session.isBlockingInteraction) { _, blocking in
+            if blocking {
+                cancelInFlightGestures(animated: false)
+            }
         }
         .onChange(of: current) { _, _ in
             pageGen &+= 1
@@ -541,8 +552,8 @@ private struct PreviewCanvas: View {
         DragGesture(minimumDistance: 8)
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { v in
-                // 锁屏/解锁过渡态或系统浮层接管期间忽略残余触摸，防止误入下拉关闭态
-                guard appIsActive else { return }
+                // 锁屏/解锁过渡态、删除原图阻塞或系统浮层接管期间忽略残余触摸，防止误入下拉关闭态
+                guard appIsActive, !session.isBlockingInteraction else { return }
                 let t = v.translation
                 if axis == nil {
                     pageGen &+= 1
@@ -650,7 +661,7 @@ private struct PreviewCanvas: View {
         MagnifyGesture()
             .updating($isPinching) { _, active, _ in active = true }
             .onChanged { v in
-                guard appIsActive else { return }
+                guard appIsActive, !session.isBlockingInteraction else { return }
                 if !pinching {
                     pinching = true
                     if axis == .page { withAnimation(.spring(duration: 0.2)) { dragX = 0 } }

@@ -48,6 +48,11 @@ final class RemoteSession {
         get { feedback.coverDepth }
         set { feedback.coverDepth = newValue }
     }
+    var blockingProgress: SessionFeedback.BlockingProgress? {
+        get { feedback.blockingProgress }
+        set { feedback.blockingProgress = newValue }
+    }
+    var isBlockingInteraction: Bool { feedback.isBlocking }
     /// 壁纸文件夹里的图（和桌面同样的顺序）；walls_rev 变了就重新拉
     var walls: [Wallpaper] = [] {
         didSet { rebuildWallIndex() }

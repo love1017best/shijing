@@ -82,7 +82,7 @@ func (a *app) wallsPage(c *ui.Context) {
 		a.wallFilterKey = key
 		a.wallGrid.ScrollTo(0, ui.Start)
 	}
-	if a.wallSelecting && c.Shortcut(0, ui.KeyEscape) {
+	if a.wallSelecting && !a.isDeletingOriginal() && c.Shortcut(0, ui.KeyEscape) {
 		a.endWallSelection()
 	}
 
@@ -274,6 +274,10 @@ func (a *app) endWallSelection() {
 // removeSelectedWalls 把勾选的壁纸一次移出（原图保留，exclude 时还加进「不再选」）。
 // 每张各推一条撤销记录，⌘Z 一次撤回一张。
 func (a *app) removeSelectedWalls(exclude bool) {
+	if a.isDeletingOriginal() {
+		a.toast = "正在删除原图，请稍候"
+		return
+	}
 	var todo []string
 	for _, p := range a.walls.all {
 		if a.wallSel[p] {

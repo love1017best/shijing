@@ -12,7 +12,7 @@ struct QueuedActionsView: View {
     private var deletes: [RemoteSession.OfflineAction] { session.queuedDeletes }
     private var others: [RemoteSession.OfflineAction] { session.queued.filter { $0.kind != .delete } }
     private var live: Bool { session.connection == .live }
-    private var busy: Bool { session.isRunning }
+    private var busy: Bool { session.isRunning || session.isBlockingInteraction }
 
     var body: some View {
         List {
@@ -60,6 +60,7 @@ struct QueuedActionsView: View {
                 }
                 Section {
                     Button("全部取消", role: .destructive) { session.cancelAllQueued() }
+                        .disabled(session.isBlockingInteraction)
                 } footer: {
                     Text("取消后图片放回列表原位；取消「删除原图」会保留图库原图。")
                 }
@@ -68,6 +69,7 @@ struct QueuedActionsView: View {
         .contentWidthCap(max: 680)
         .navigationTitle("待处理操作")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(session.isBlockingInteraction)
         .connectionToolbar(session)
         .sheet(item: $preview) { a in
             QueuedPreviewSheet(session: session, action: a)
@@ -122,6 +124,7 @@ struct QueuedActionsView: View {
                 }
                 Button("取消") { session.cancelQueued(a) }
                     .buttonStyle(.borderless)
+                    .disabled(session.isBlockingInteraction)
             }
         }
     }

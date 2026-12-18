@@ -8,7 +8,12 @@ func setupMenu(a *app, win *mygo.Window) {
 	do := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
 			a.showMain(win)
-			a.update(fn)
+			a.update(func() {
+				if a.isDeletingOriginal() {
+					return
+				}
+				fn()
+			})
 		}
 	}
 	page := func(label, key, id string) *mygo.MenuItem {

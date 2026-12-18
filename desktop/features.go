@@ -323,6 +323,9 @@ func (a *app) wallDeletable(wall string) bool {
 // removeWallpaper 从壁纸文件夹里移除一张（不动原图），exclude 时还把原图加进排除名单。
 // 失败返回错误，由调用方决定怎么提示：桌面 a.report 弹框，手机遥控写进响应。
 func (a *app) removeWallpaper(wall string, exclude bool) error {
+	if a.deletingWalls[wall] {
+		return softErr("正在删除这张原图，请稍候")
+	}
 	r := removedWall{wall: wall, dest: mountKey(a.cfg.DestDir), idx: slices.Index(a.walls.all, wall), thumb: a.walls.thumbs[wall]}
 	stash, err := a.stashWall(wall)
 	if os.IsNotExist(err) {
@@ -349,7 +352,10 @@ func (a *app) removeWallpaper(wall string, exclude bool) error {
 	return nil
 }
 
-const deleteSrcTimeout = 3 * time.Second
+const deleteSrcTimeout = 5 * time.Second
+
+// removeSourceFn 指向带超时的原图删除实现，测试中可替换为可控阻塞桩以验证异步窗口期交互锁定。
+var removeSourceFn = removeSourceWithTimeout
 
 type removeSrcOutcome int
 
@@ -453,18 +459,18 @@ func (a *app) deleteOriginal(wall string) error {
 		return a.queueDelete(wall, src)
 	}
 	gen := a.wallsGen
-	outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout, a.lateDeleteCallback(src))
+	outcome, permErr := removeSourceFn(src, deleteSrcTimeout, a.lateDeleteCallback(src))
 	return a.finishDeleteOriginal(wall, src, gen, outcome, permErr)
 }
 
 // deleteOriginalAsync 是桌面 UI 入口：网络卷已确认离线时直接排队，否则把 NAS 删除放到后台带超时执行，
-// 避免挂起的 SMB/NFS 卷阻塞主线程界面和遥控服务。
+// 避免挂起的 SMB/NFS 卷阻塞主线程界面和遥控服务；执行期间由 deletingOverlay 锁定界面交互。
 func (a *app) deleteOriginalAsync(wall string) {
-	src := a.wallSource(wall)
-	if src == "" || a.isSampleOnlySource(src) {
+	if a.isDeletingOriginal() {
 		return
 	}
-	if a.deletingWalls[wall] {
+	src := a.wallSource(wall)
+	if src == "" || a.isSampleOnlySource(src) {
 		return
 	}
 	if a.sourceUnmounted(src) {
@@ -475,16 +481,13 @@ func (a *app) deleteOriginalAsync(wall string) {
 		a.report(a.deleteOriginal(wall))
 		return
 	}
-	if a.deletingWalls == nil {
-		a.deletingWalls = map[string]bool{}
-	}
-	a.deletingWalls[wall] = true
+	a.beginDeletingWall(wall)
 	gen := a.wallsGen
 	onLate := a.lateDeleteCallback(src)
 	go func() {
-		outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout, onLate)
+		outcome, permErr := removeSourceFn(src, deleteSrcTimeout, onLate)
 		a.update(func() {
-			delete(a.deletingWalls, wall)
+			a.endDeletingWall(wall)
 			a.report(a.finishDeleteOriginal(wall, src, gen, outcome, permErr))
 		})
 	}()

@@ -115,7 +115,7 @@ func (a *app) dropUndoForWall(wall string) {
 // undoRemove 撤销最近一次移出：文件放回壁纸文件夹、回到原来的位置，预览开着时跳到它。
 // 没有可撤销的或正在运行时什么都不做、返回 nil；放不回去时返回错误。
 func (a *app) undoRemove() error {
-	if len(a.undo) == 0 || a.running {
+	if len(a.undo) == 0 || a.running || a.isDeletingOriginal() {
 		return nil
 	}
 	r := a.undo[len(a.undo)-1]
@@ -158,7 +158,7 @@ func (a *app) undoRemove() error {
 // undoKey 在有可撤销的移出时接 ⌘Z。注册了快捷键，「编辑」菜单的「撤销」才会亮、按键才会传到这里。
 // 预览开着时要在 Modal 里面调（外面收不到），所以 view 和 previewKeys 各调一次，按 a.preview 分开。
 func (a *app) undoKey(c *ui.Context) {
-	if len(a.undo) > 0 && !a.running && c.Shortcut(ui.Cmd, ui.KeyZ) {
+	if len(a.undo) > 0 && !a.running && !a.isDeletingOriginal() && c.Shortcut(ui.Cmd, ui.KeyZ) {
 		a.report(a.undoRemove())
 	}
 }

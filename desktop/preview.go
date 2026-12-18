@@ -160,7 +160,7 @@ func (a *app) wallMenu(m *ui.Menu, wall string) {
 }
 
 func (a *app) askDeleteOriginal(wall string) {
-	if !a.wallDeletable(wall) {
+	if a.isDeletingOriginal() || !a.wallDeletable(wall) {
 		return
 	}
 	a.pendingDelWall, a.confirmDelSrc = wall, true
@@ -342,14 +342,16 @@ func (a *app) previewModal(c *ui.Context) {
 		ui.Overlay(c, func() {
 			back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 				Background(ui.RGBA(10, 10, 14, 0.78)).Modal()
-			if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
+			if !a.isDeletingOriginal() && (back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape)) {
 				a.preview = false
 			}
 			back.Children(func() {
 				// 顶部保留与标题栏对齐的窗口拖拽区，不误触关闭预览也不丢失键盘焦点
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(dragH).DragWindow().KeepFocus()
 
-				a.previewKeys(c, wall, hasSrc, canDelete, step)
+				if !a.isDeletingOriginal() {
+					a.previewKeys(c, wall, hasSrc, canDelete, step)
+				}
 				// 沉浸式无白框布局：图片占比更大，底部液态玻璃操作栏约占 116pt
 				maxW := max(vw-2*previewMargin, 240)
 				maxH := max(vh-2*previewMargin-124, 140)
@@ -357,7 +359,12 @@ func (a *app) previewModal(c *ui.Context) {
 				barW := min(max(boxW, 760), maxW)
 
 				dlg := ui.Column(c).Role(ui.RoleDialog).Label("壁纸预览").Gap(14).AlignItems(ui.Center).
-					HandleInput(func(ev ui.InputEvent) bool { return a.wheelStep(ev, step) })
+					HandleInput(func(ev ui.InputEvent) bool {
+						if a.isDeletingOriginal() {
+							return true
+						}
+						return a.wheelStep(ev, step)
+					})
 				_ = dlg.Clicked() // 拦住预览主体内空白处点击，避免穿透到遮罩误关闭
 				dlg.Children(func() {
 					// 1. 无白框壁纸画布 + 右上角悬浮页码/翻页玻璃胶囊
@@ -455,6 +462,47 @@ func (a *app) previewModal(c *ui.Context) {
 			a.deleteOriginalAsync(a.pendingDelWall)
 		}
 	}
+}
+
+// deletingOverlay 在后台删除图库原图期间（如经 Tailscale 访问远程挂载目录耗时 1–3 秒）
+// 叠在所有界面与弹层之上：半透明遮罩配合 .Modal() 阻断一切点击、滚动和快捷键，
+// 中央显示带进度条的半透明液态玻璃提示卡片，删除完成或超时转排队后自动消失。
+func (a *app) deletingOverlay(c *ui.Context) {
+	if !a.isDeletingOriginal() {
+		return
+	}
+	white := ui.RGB(255, 255, 255)
+	dragH := min(max(c.TitleBar().Height, 36), previewMargin)
+	name := a.deletingLabel()
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			Background(ui.RGBA(10, 10, 14, 0.24)).Modal().
+			HandleInput(func(ui.InputEvent) bool { return true })
+		// 吞掉滚轮、点击与 Esc，确保删除返回前无法操作底层界面
+		_ = back.Clicked()
+		_ = back.OverlayShortcut(0, ui.KeyEscape)
+		back.Children(func() {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(dragH).DragWindow().KeepFocus()
+			card := ui.Column(c).Role(ui.RoleDialog).Label("正在删除原图").
+				Width(300).Padding(16, 20).Gap(10).Radius(18).
+				Border(1, ui.RGBA(255, 255, 255, 0.16)).
+				Material(glass.Glass{Tint: ui.RGBA(20, 20, 26, 0.72)}).
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.32)).
+				Focusable().FocusRing(false).AutoFocus()
+			_ = card.Clicked()
+			card.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Spinner(c).TextColor(white).Label("正在删除")
+					ui.Text(c, "正在删除原图…").FontSize(13.5).Bold().TextColor(white).SingleLine()
+				})
+				if name != "" {
+					ui.Text(c, name).FontSize(12).TextColor(white.Alpha(0.76)).SingleLine()
+				}
+				ui.Progress(c, -1).Label("正在删除原图")
+				ui.Text(c, "正在等待图库响应，请稍候").FontSize(11.5).TextColor(white.Alpha(0.66)).SingleLine()
+			})
+		})
+	})
 }
 
 // previewKeyHint 是预览底部那句键盘说明，跟着自定义的快捷键变。

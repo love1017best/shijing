@@ -4,12 +4,14 @@ import Foundation
 
 extension RemoteSession {
     func run(deleteOriginals: Bool) async {
+        guard !isBlockingInteraction else { return }
         Notifications.requestOnce()
         await act { try await $0.run(deleteOriginals: deleteOriginals) }
         WidgetReload.all()
     }
 
     func stop() async {
+        guard !isBlockingInteraction else { return }
         await act { try await $0.stop() }
     }
 
@@ -17,6 +19,7 @@ extension RemoteSession {
 
     /// 改常用设置：只传要改的字段。失败时弹提示，界面回到电脑上的值。
     func updateSettings(_ changes: [String: Any]) async {
+        guard !isBlockingInteraction else { return }
         #if DEBUG
         if Self.demoMode != nil, var set = state?.settings { // 演示模式：只改本地
             if let n = changes["sample_count"] as? Int { set.sampleCount = n; state?.sampleCount = n }
@@ -46,6 +49,7 @@ extension RemoteSession {
 
     /// 切换配置方案（场景预设）；run 为 true 时同时触发换一批壁纸。
     func switchProfile(_ profile: ConfigProfile, run: Bool, deleteOriginals: Bool = false) async {
+        guard !isBlockingInteraction else { return }
         #if DEBUG
         if Self.demoMode != nil {
             state?.activeProfile = profile.name
@@ -139,6 +143,7 @@ extension RemoteSession {
     /// 撤销最近一次移出：放回壁纸文件夹原来的位置。成功时返回放回去的那张的文件名。
     @discardableResult
     func undoRemove() async -> String? {
+        guard !isBlockingInteraction else { return nil }
         // 离线时撤销的是手机上还没补上的「移出」：直接从队列里拿掉、放回列表，不用连电脑
         if offline {
             guard let last = queued.last(where: { $0.kind == .remove }) else { return nil }
@@ -166,6 +171,7 @@ extension RemoteSession {
     /// 从电脑下载原文件，原样存进相册（不重新编码，保留原分辨率和 EXIF）。
     /// 离线时用手机上存着的那份原图（设置 › 离线 › 保存原图），没存过就只能等连上电脑。
     func saveOriginal(_ w: Wallpaper) async {
+        guard !isBlockingInteraction else { return }
         let live = connection == .live
         let cached = ImageStore.cachedOriginal(macID: macID.uuidString, name: w.name)
         guard live || cached != nil else {
@@ -294,14 +300,15 @@ extension RemoteSession {
     /// records 也是这样：批量整理时每张都刷一遍记录缓存，几十张就是几十次三个请求。
     @discardableResult
     func removeWallpaper(_ w: Wallpaper, exclude: Bool, refresh: Bool = true, records: Bool = true, save: Bool = true) async -> Bool {
-        await wallAct(w, kind: exclude ? .exclude : .remove, refresh: refresh, records: records, save: save) { try await $0.removeWallpaper(w.name, exclude: exclude) }
+        guard !isBlockingInteraction else { return false }
+        return await wallAct(w, kind: exclude ? .exclude : .remove, refresh: refresh, records: records, save: save) { try await $0.removeWallpaper(w.name, exclude: exclude) }
     }
 
     /// 一次整理多张（「全部壁纸」页多选）：在线时逐张调接口、最后合并写盘并拉一次列表；
     /// 离线时合并入队并只写一次盘和快照。返回成功处理或登记的张数。
     @discardableResult
     func removeWallpapers(_ items: [Wallpaper], exclude: Bool) async -> Int {
-        guard !items.isEmpty else { return 0 }
+        guard !items.isEmpty, !isBlockingInteraction else { return 0 }
         #if DEBUG
         if Self.demoMode != nil {
             let names = Set(items.map(\.name))
@@ -340,11 +347,13 @@ extension RemoteSession {
     /// 不能像「移出」「不再选」那样自动处理。
     @discardableResult
     func deleteOriginal(_ w: Wallpaper) async -> Bool {
-        guard w.canDeleteOriginal else { return false }
+        guard w.canDeleteOriginal, !isBlockingInteraction else { return false }
         guard connection == .live else {
             enqueue(.delete, w)
             return true
         }
+        blockingProgress = .init(title: "正在删除原图", detail: w.name)
+        defer { blockingProgress = nil }
         let before = state?.pending ?? 0
         let ok = await wallAct(w, kind: .remove) { try await $0.deleteOriginal(w.name) }
         // 图库没连上：电脑把这次删除排队了，别让手机上看起来像已经删掉

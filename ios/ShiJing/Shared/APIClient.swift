@@ -152,8 +152,9 @@ struct APIClient: Sendable {
     }
 
     /// 删除图库里的原图（不可撤销，记进删除记录），同时移出壁纸文件夹。
+    /// 桌面端删除远程挂载目录原图最多等待 5 秒后转队列，这里留足 20 秒超时避免慢速网络误判超时。
     func deleteOriginal(_ name: String) async throws -> RemoteState {
-        try await send(request("POST", "api/wallpapers/\(name)/delete", body: [:]), as: RemoteState.self)
+        try await send(request("POST", "api/wallpapers/\(name)/delete", body: [:], timeout: 20), as: RemoteState.self)
     }
 
     // MARK: 设置、日志、记录（第 3 期）

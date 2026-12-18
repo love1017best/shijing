@@ -159,11 +159,16 @@ struct RootView: View {
     /// `.tabViewStyle(.tabBarOnly)` 都试过，在这个外屏上都不起作用，所以别再加回来。
     @ViewBuilder
     private func tabs(_ session: RemoteSession) -> some View {
+        let blockRoot = session.coverDepth == 0 && session.isBlockingInteraction
         tabView(session)
             .id(session.macID)
+            .allowsHitTesting(!blockRoot)
             .overlay(alignment: .bottom) {
                 NoticeBubble(text: session.coverDepth == 0 ? session.notice : nil, edge: .bottom)
                     .padding(.bottom, 64)
+            }
+            .overlay {
+                BlockingProgressOverlay(progress: session.coverDepth == 0 ? session.blockingProgress : nil)
             }
             .alert("操作没有完成", isPresented: Binding(
                 get: { session.actionError != nil && session.coverDepth == 0 },

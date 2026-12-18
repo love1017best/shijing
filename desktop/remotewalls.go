@@ -347,6 +347,10 @@ func (rs *remoteServer) wallAction(w http.ResponseWriter, r *http.Request, act f
 			msg = "正在换壁纸，等换完再整理"
 			return
 		}
+		if a.isDeletingOriginal() {
+			msg = "正在删除原图，请稍候"
+			return
+		}
 		path := filepath.Join(a.walls.dir, name)
 		if strings.ContainsRune(name, '/') || !slices.Contains(a.walls.all, path) {
 			msg = "这张壁纸已经不在壁纸文件夹里了"
@@ -410,8 +414,8 @@ func (rs *remoteServer) handleWallDelete(w http.ResponseWriter, r *http.Request,
 			msg = "这张壁纸已经不在壁纸文件夹里了"
 			return
 		}
-		if a.deletingWalls[path] {
-			msg = "正在删除这张原图，请稍候"
+		if a.isDeletingOriginal() {
+			msg = "正在删除原图，请稍候"
 			return
 		}
 		src = a.wallSource(path)
@@ -433,10 +437,7 @@ func (rs *remoteServer) handleWallDelete(w http.ResponseWriter, r *http.Request,
 			queuedOK = true
 			return
 		}
-		if a.deletingWalls == nil {
-			a.deletingWalls = map[string]bool{}
-		}
-		a.deletingWalls[path] = true
+		a.beginDeletingWall(path)
 		gen = a.wallsGen
 	}) {
 		return
@@ -450,10 +451,10 @@ func (rs *remoteServer) handleWallDelete(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	// 在 HTTP 协程里执行 NAS 原图删除（带超时），避免挂起网络卷阻塞主线程
-	outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout, rs.a.lateDeleteCallback(src))
+	outcome, permErr := removeSourceFn(src, deleteSrcTimeout, rs.a.lateDeleteCallback(src))
 	if !rs.onMainOrFail(w, func() {
 		a := rs.a
-		delete(a.deletingWalls, path)
+		a.endDeletingWall(path)
 		if err := a.finishDeleteOriginal(path, src, gen, outcome, permErr); err != nil {
 			msg = err.Error()
 			return
@@ -462,7 +463,7 @@ func (rs *remoteServer) handleWallDelete(w http.ResponseWriter, r *http.Request,
 	}) {
 		// 主线程回写超时时仍异步归还 deletingWalls，避免该路径永久锁死
 		if rs.a.update != nil {
-			rs.a.update(func() { delete(rs.a.deletingWalls, path) })
+			rs.a.update(func() { rs.a.endDeletingWall(path) })
 		}
 		return
 	}

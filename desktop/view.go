@@ -47,6 +47,7 @@ func (a *app) view(c *ui.Context) {
 	if a.slideOpen {
 		c.Root().Background(ui.RGB(0, 0, 0))
 		if a.slideshowOverlay(c) {
+			a.deletingOverlay(c)
 			if !a.slideOpen {
 				// 本帧中由按钮回调关闭了幻灯片，立刻排下一帧恢复主界面
 				c.AnimationFrame()
@@ -145,6 +146,8 @@ func (a *app) view(c *ui.Context) {
 	if a.slideOpen {
 		a.slideshowOverlay(c)
 	}
+	// 删除原图进度遮罩永远位于最顶层，阻止等待远程挂载响应期间的一切交互
+	a.deletingOverlay(c)
 	a.commitState()
 }
 

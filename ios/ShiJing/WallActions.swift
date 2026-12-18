@@ -77,6 +77,7 @@ extension WallActionKind {
     /// 离线时「正在换壁纸」不拦整理（那份状态是断线前同步的，见下面）。
     @MainActor
     func isEnabled(_ session: RemoteSession, _ w: Wallpaper, hasCachedOriginal: Bool? = nil) -> Bool {
+        if session.isBlockingInteraction { return false }
         if !isAvailable(for: w) { return false }
         if self == .save {
             if session.saving != nil { return false }
@@ -200,7 +201,7 @@ struct UndoRemoveButton: View {
                     if session.acting == name { ProgressView() } else { Image(systemName: "arrow.uturn.backward") }
                 }
             }
-            .disabled(session.acting != nil || (!session.offline && session.isRunning))
+            .disabled(session.isBlockingInteraction || session.acting != nil || (!session.offline && session.isRunning))
         }
     }
 }
@@ -234,7 +235,7 @@ struct ShareOriginalButton: View {
                 button.buttonStyle(.bordered).buttonBorderShape(.circle)
             }
         }
-        .disabled(loading || (session.offline && !cachedOriginalAvailable)) // 离线、手机上又没存过：下载不了
+        .disabled(session.isBlockingInteraction || loading || (session.offline && !cachedOriginalAvailable)) // 离线、手机上又没存过：下载不了
         .accessibilityLabel("分享原图")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor = $0 }
         .task(id: "\(session.macID)|\(wall.name)|\(session.offline)|\(hasCachedOriginal != nil)") {
@@ -364,5 +365,105 @@ struct NoticeBubble: View {
         }
         .animation(.spring(duration: 0.3), value: text)
         .allowsHitTesting(false)
+    }
+}
+
+/// 阻塞交互的半透明液态玻璃进度浮层：删除远程挂载目录原图等待电脑响应期间叠在顶层，
+/// 吸收全部点击与滑动手势，避免操作途中翻页、移出、切换或重复触发导致状态异常。
+struct BlockingProgressOverlay: View {
+    let progress: SessionFeedback.BlockingProgress?
+
+    var body: some View {
+        Group {
+            if let progress {
+                ZStack {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                    VStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .tint(.white)
+                                .controlSize(.small)
+                            Text(progress.displayTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        if let detail = progress.detail, !detail.isEmpty {
+                            Text(detail)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        progressBar(fraction: progress.fraction)
+                        Text("正在等待图库响应，请稍候")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    .frame(width: 264)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .glassBackground(in: RoundedRectangle(cornerRadius: 20, style: .continuous), tint: .black.opacity(0.48))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 22, y: 10)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isModal)
+                }
+                .contentShape(Rectangle())
+                .allowsHitTesting(true)
+                .highPriorityGesture(DragGesture(minimumDistance: 0))
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: progress != nil)
+    }
+
+    @ViewBuilder
+    private func progressBar(fraction: Double?) -> some View {
+        if let fraction {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.2))
+                    Capsule()
+                        .fill(.white.opacity(0.92))
+                        .frame(width: max(geo.size.width * fraction, 12))
+                        .animation(.easeOut(duration: 0.22), value: fraction)
+                }
+            }
+            .frame(height: 4)
+        } else {
+            IndeterminateProgressBar()
+        }
+    }
+}
+
+/// 单张删除不确定耗时时的循环滑动进度条（iOS 的线性 ProgressView 不支持不确定态条形显示）。
+private struct IndeterminateProgressBar: View {
+    @State private var forward = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let seg = max(geo.size.width * 0.34, 44)
+            let travel = max(geo.size.width - seg, 0)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.2))
+                Capsule()
+                    .fill(.white.opacity(0.9))
+                    .frame(width: seg)
+                    .offset(x: forward ? travel : 0)
+            }
+            .clipped()
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                    forward = true
+                }
+            }
+        }
+        .frame(height: 4)
     }
 }
