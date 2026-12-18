@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // iOS 端核心纯逻辑单元测试驱动（Models.swift / CoreLogic.swift）。
@@ -269,6 +270,44 @@ private func testLocalJSONCodecAndZeroDates() throws {
     try expect(state.nextAutoDate == nil, "next_auto=0 时 nextAutoDate 应为 nil")
 }
 
+private func testPreviewGestureLogic() throws {
+    try expect(
+        PreviewGestureLogic.decideAxis(translation: CGSize(width: 40, height: 5), zoomed: true, pinching: false, chrome: true, showsInfo: false) == .pan,
+        "缩放态应优先平移"
+    )
+    try expect(
+        PreviewGestureLogic.decideAxis(translation: CGSize(width: -40, height: 5), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .page,
+        "横向拖动应翻页"
+    )
+    try expect(
+        PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 40), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .dismiss,
+        "常态下滑应触发关闭"
+    )
+    try expect(
+        PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -40), zoomed: false, pinching: false, chrome: true, showsInfo: false) == .levels,
+        "常态上滑应切换层级"
+    )
+    let normal = PreviewGestureLogic.LevelState(chrome: true, showsInfo: false)
+    let infoOpen = PreviewGestureLogic.LevelState(chrome: true, showsInfo: true)
+    try expect(
+        PreviewGestureLogic.nextLevelState(current: normal, translationY: -50, predictedEndY: -60) == infoOpen,
+        "上滑超阈值应展开信息卡"
+    )
+    try expect(
+        PreviewGestureLogic.nextLevelState(current: infoOpen, translationY: 50, predictedEndY: 60) == normal,
+        "信息卡展开时下滑应收起"
+    )
+    try expect(PreviewGestureLogic.wrappedIndex(current: 0, delta: -1, count: 4) == 3, "环形向前越界索引错误")
+    try expect(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 900, translationX: -30, predictedEndX: -260) == 1, "惯性甩动应翻到下一页")
+    let settled = PreviewGestureLogic.settleZoom(
+        scale: 5.5,
+        offset: CGSize(width: 9999, height: -9999),
+        baseImageSize: CGSize(width: 400, height: 300),
+        canvasSize: CGSize(width: 400, height: 800)
+    )
+    try expect(!settled.didReset && settled.scale == 5 && settled.offset.width == 800 && settled.offset.height == -350, "缩放归位限幅与边界夹紧错误：\(settled)")
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -280,6 +319,7 @@ struct IOSLogicTestMain {
             try testReconnectBackoffAndModels()
             try testSlideshowLogic()
             try testLocalJSONCodecAndZeroDates()
+            try testPreviewGestureLogic()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

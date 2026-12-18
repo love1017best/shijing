@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 移动端本地持久化的 JSON 编解码器：统一将 `Date` 编码为 1970 Unix 秒（与服务端接口字段保持一致），
@@ -334,5 +335,167 @@ enum SlideshowLogic {
         let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
         let w = (1...7).contains(wd) ? names[wd - 1] : ""
         return "\(m)月\(d)日 \(w)"
+    }
+}
+
+/// 大图预览画布的纯手势与几何状态机：把方向判定、上下滑层级切换、翻页阈值、
+/// 双指缩放中心锚点与边界夹紧逻辑与 SwiftUI 视图解耦，便于单元测试覆盖。
+enum PreviewGestureLogic {
+    static let pageGap: CGFloat = 16
+    static let dismissDistance: CGFloat = 120
+    static let pageDistance: CGFloat = 80
+    static let maxScale: CGFloat = 5
+    static let panelDistance: CGFloat = 40
+    static let minZoomThreshold: CGFloat = 1.01
+    static let resetZoomThreshold: CGFloat = 1.05
+
+    enum Axis: Equatable, Sendable {
+        case page, dismiss, levels, pan, ignore
+    }
+
+    struct LevelState: Equatable, Sendable {
+        var chrome: Bool
+        var showsInfo: Bool
+    }
+
+    struct PinchUpdate: Equatable, Sendable {
+        var scale: CGFloat
+        var offset: CGSize
+    }
+
+    struct ZoomSettle: Equatable, Sendable {
+        var scale: CGFloat
+        var offset: CGSize
+        var didReset: Bool
+    }
+
+    /// 拖动起点判定：缩放/双指中走平移，横向翻页，纵向在「信息卡 ↔ 常态 ↔ 下拉关闭」之间切换。
+    static func decideAxis(
+        translation: CGSize,
+        zoomed: Bool,
+        pinching: Bool,
+        chrome: Bool,
+        showsInfo: Bool
+    ) -> Axis {
+        if zoomed || pinching {
+            return .pan
+        }
+        if abs(translation.width) > abs(translation.height) {
+            return .page
+        }
+        if translation.height < 0 {
+            return (chrome && !showsInfo) ? .levels : .ignore
+        }
+        if chrome && !showsInfo {
+            return .dismiss
+        }
+        return .levels
+    }
+
+    /// 计算需要同时挂载的页面相对槽位：1 张仅当前，2 张只挂当前和拖拽方向那一侧，3 张及以上挂 [-1, 0, 1]。
+    static func pageSlots(count: Int, dragX: CGFloat) -> [Int] {
+        guard count > 0 else { return [] }
+        if count == 1 { return [0] }
+        if count == 2 { return [0, dragX <= 0 ? 1 : -1] }
+        return [-1, 0, 1]
+    }
+
+    /// 首尾循环索引计算，保证负向步进也能回到合法区间 `0..<count`。
+    static func wrappedIndex(current: Int, delta: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let raw = (current + delta) % count
+        return raw >= 0 ? raw : raw + count
+    }
+
+    /// 下拉关闭判定：位移超阈值或惯性预测位移超 3 倍阈值即触发关闭。
+    static func shouldDismiss(translationY: CGFloat, predictedEndY: CGFloat) -> Bool {
+        translationY > dismissDistance || predictedEndY > dismissDistance * 3
+    }
+
+    /// 上下滑切换界面层级：常态上滑展开信息卡；信息卡开着下滑收起；全屏（chrome=false）下滑恢复顶底栏。
+    static func nextLevelState(
+        current: LevelState,
+        translationY: CGFloat,
+        predictedEndY: CGFloat
+    ) -> LevelState {
+        let up = translationY < -panelDistance || predictedEndY < -panelDistance * 3
+        let down = translationY > panelDistance || predictedEndY > panelDistance * 3
+        if up, current.chrome, !current.showsInfo {
+            return LevelState(chrome: true, showsInfo: true)
+        }
+        if down {
+            if current.showsInfo {
+                return LevelState(chrome: current.chrome, showsInfo: false)
+            }
+            return LevelState(chrome: true, showsInfo: false)
+        }
+        return current
+    }
+
+    /// 横向拖动松手时的翻页方向：+1 下一张，-1 上一张，0 回弹停留在当前页。
+    static func pageStepDelta(
+        wallCount: Int,
+        canvasWidth: CGFloat,
+        translationX: CGFloat,
+        predictedEndX: CGFloat
+    ) -> Int {
+        guard wallCount > 1, canvasWidth > 0 else { return 0 }
+        let need = min(canvasWidth * 0.2, pageDistance)
+        let fling = min(canvasWidth * 0.6, pageDistance * 3)
+        var d = 0
+        if translationX < -need || predictedEndX < -fling { d = 1 }
+        if translationX > need || predictedEndX > fling { d = -1 }
+        return d
+    }
+
+    /// 双指缩放实时计算：围绕手势起点 `startLocation` 保持缩放锚点不动，允许轻微弹性过冲（0.8× ~ 1.2×maxScale）。
+    static func pinchUpdate(
+        baseScale: CGFloat,
+        baseOffset: CGSize,
+        magnification: CGFloat,
+        startLocation: CGPoint,
+        canvasSize: CGSize
+    ) -> PinchUpdate {
+        guard baseScale > 0 else { return PinchUpdate(scale: 1, offset: .zero) }
+        let s = min(max(baseScale * magnification, 0.8), maxScale * 1.2)
+        let k = s / baseScale
+        let p = CGPoint(x: startLocation.x - canvasSize.width / 2, y: startLocation.y - canvasSize.height / 2)
+        let nextOffset = CGSize(
+            width: baseOffset.width * k + p.x * (1 - k),
+            height: baseOffset.height * k + p.y * (1 - k)
+        )
+        return PinchUpdate(scale: s, offset: nextOffset)
+    }
+
+    /// 将缩放后的图片偏移量夹紧在画布边界内，避免拖出黑边。
+    static func clampedOffset(
+        _ offset: CGSize,
+        baseImageSize: CGSize,
+        scale: CGFloat,
+        canvasSize: CGSize
+    ) -> CGSize {
+        let mx = max(0, (baseImageSize.width * scale - canvasSize.width) / 2)
+        let my = max(0, (baseImageSize.height * scale - canvasSize.height) / 2)
+        return CGSize(
+            width: min(max(offset.width, -mx), mx),
+            height: min(max(offset.height, -my), my)
+        )
+    }
+
+    /// 缩放结束或被系统中断后的归位状态：小于 `resetZoomThreshold` 直接复位 1×，否则限幅到 `maxScale` 并夹紧偏移。
+    static func settleZoom(
+        scale: CGFloat,
+        offset: CGSize,
+        baseImageSize: CGSize,
+        canvasSize: CGSize
+    ) -> ZoomSettle {
+        if scale < resetZoomThreshold {
+            return ZoomSettle(scale: 1, offset: .zero, didReset: true)
+        }
+        let s = min(scale, maxScale)
+        let o = canvasSize == .zero
+            ? .zero
+            : clampedOffset(offset, baseImageSize: baseImageSize, scale: s, canvasSize: canvasSize)
+        return ZoomSettle(scale: s, offset: o, didReset: false)
     }
 }

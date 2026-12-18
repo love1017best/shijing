@@ -432,4 +432,134 @@ final class PreviewAndLogicTests: XCTestCase {
         let decodedCurrent = try JSONDecoder().decode(CurrentMac.self, from: oldCurrentJSON)
         XCTAssertNil(decodedCurrent.tlsFingerprint)
     }
+
+    func testPreviewGestureLogic() {
+        // 1. 拖动方向判定：缩放/捏合优先平移；未缩放时横向翻页、常态上滑切层级、常态下滑关闭、信息卡/全屏下滑切层级
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 50, height: 2), zoomed: true, pinching: false, chrome: true, showsInfo: false),
+            .pan
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 2, height: 50), zoomed: false, pinching: true, chrome: true, showsInfo: false),
+            .pan
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: -30, height: 10), zoomed: false, pinching: false, chrome: true, showsInfo: false),
+            .page
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -30), zoomed: false, pinching: false, chrome: true, showsInfo: false),
+            .levels
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -30), zoomed: false, pinching: false, chrome: true, showsInfo: true),
+            .ignore
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: -30), zoomed: false, pinching: false, chrome: false, showsInfo: false),
+            .ignore
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 30), zoomed: false, pinching: false, chrome: true, showsInfo: false),
+            .dismiss
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 30), zoomed: false, pinching: false, chrome: true, showsInfo: true),
+            .levels
+        )
+        XCTAssertEqual(
+            PreviewGestureLogic.decideAxis(translation: CGSize(width: 5, height: 30), zoomed: false, pinching: false, chrome: false, showsInfo: false),
+            .levels
+        )
+
+        // 2. 上下滑层级状态转移
+        let normal = PreviewGestureLogic.LevelState(chrome: true, showsInfo: false)
+        let infoOpen = PreviewGestureLogic.LevelState(chrome: true, showsInfo: true)
+        let fullscreen = PreviewGestureLogic.LevelState(chrome: false, showsInfo: false)
+
+        // 常态上滑超阈值展开信息卡，未超阈值保持不变
+        XCTAssertEqual(PreviewGestureLogic.nextLevelState(current: normal, translationY: -50, predictedEndY: -60), infoOpen)
+        XCTAssertEqual(PreviewGestureLogic.nextLevelState(current: normal, translationY: -20, predictedEndY: -130), infoOpen)
+        XCTAssertEqual(PreviewGestureLogic.nextLevelState(current: normal, translationY: -20, predictedEndY: -40), normal)
+
+        // 信息卡开着下滑收起信息卡（保持 chrome）；全屏下滑恢复顶底栏
+        XCTAssertEqual(PreviewGestureLogic.nextLevelState(current: infoOpen, translationY: 50, predictedEndY: 60), normal)
+        XCTAssertEqual(PreviewGestureLogic.nextLevelState(current: fullscreen, translationY: 50, predictedEndY: 60), normal)
+        XCTAssertEqual(PreviewGestureLogic.nextLevelState(current: infoOpen, translationY: -80, predictedEndY: -200), infoOpen)
+
+        // 3. 下拉关闭判定（位移或惯性预测）
+        XCTAssertFalse(PreviewGestureLogic.shouldDismiss(translationY: 119, predictedEndY: 300))
+        XCTAssertTrue(PreviewGestureLogic.shouldDismiss(translationY: 121, predictedEndY: 121))
+        XCTAssertTrue(PreviewGestureLogic.shouldDismiss(translationY: 60, predictedEndY: 361))
+
+        // 4. 页面槽位与首尾环形索引
+        XCTAssertEqual(PreviewGestureLogic.pageSlots(count: 0, dragX: 0), [])
+        XCTAssertEqual(PreviewGestureLogic.pageSlots(count: 1, dragX: -10), [0])
+        XCTAssertEqual(PreviewGestureLogic.pageSlots(count: 2, dragX: 0), [0, 1])
+        XCTAssertEqual(PreviewGestureLogic.pageSlots(count: 2, dragX: 12), [0, -1])
+        XCTAssertEqual(PreviewGestureLogic.pageSlots(count: 5, dragX: 0), [-1, 0, 1])
+
+        XCTAssertEqual(PreviewGestureLogic.wrappedIndex(current: 0, delta: -1, count: 4), 3)
+        XCTAssertEqual(PreviewGestureLogic.wrappedIndex(current: 3, delta: 1, count: 4), 0)
+        XCTAssertEqual(PreviewGestureLogic.wrappedIndex(current: 1, delta: -5, count: 4), 0)
+
+        // 5. 翻页阈值（单张不翻、窄屏按 20%、宽屏封顶 80pt、支持快速甩动）
+        XCTAssertEqual(PreviewGestureLogic.pageStepDelta(wallCount: 1, canvasWidth: 400, translationX: -200, predictedEndX: -400), 0)
+        XCTAssertEqual(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 300, translationX: -65, predictedEndX: -70), 1)
+        XCTAssertEqual(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 300, translationX: 65, predictedEndX: 70), -1)
+        XCTAssertEqual(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 900, translationX: -70, predictedEndX: -100), 0)
+        XCTAssertEqual(PreviewGestureLogic.pageStepDelta(wallCount: 3, canvasWidth: 900, translationX: -30, predictedEndX: -260), 1)
+
+        // 6. 双指缩放中心锚点与弹性过冲限幅
+        let canvas = CGSize(width: 400, height: 800)
+        let centerPinch = PreviewGestureLogic.pinchUpdate(
+            baseScale: 1,
+            baseOffset: .zero,
+            magnification: 2,
+            startLocation: CGPoint(x: 200, y: 400),
+            canvasSize: canvas
+        )
+        XCTAssertEqual(centerPinch.scale, 2, accuracy: 0.001)
+        XCTAssertEqual(centerPinch.offset.width, 0, accuracy: 0.001)
+        XCTAssertEqual(centerPinch.offset.height, 0, accuracy: 0.001)
+
+        // 在右下方 (300, 600) 放大 2×，锚点相对中心为 (+100, +200)，偏移应向左上补 (-100, -200) 保持手指下像素不动
+        let cornerPinch = PreviewGestureLogic.pinchUpdate(
+            baseScale: 1,
+            baseOffset: .zero,
+            magnification: 2,
+            startLocation: CGPoint(x: 300, y: 600),
+            canvasSize: canvas
+        )
+        XCTAssertEqual(cornerPinch.scale, 2, accuracy: 0.001)
+        XCTAssertEqual(cornerPinch.offset.width, -100, accuracy: 0.001)
+        XCTAssertEqual(cornerPinch.offset.height, -200, accuracy: 0.001)
+
+        // 下限 0.8×，上限 maxScale * 1.2 = 6.0×
+        let minPinch = PreviewGestureLogic.pinchUpdate(baseScale: 1, baseOffset: .zero, magnification: 0.2, startLocation: CGPoint(x: 200, y: 400), canvasSize: canvas)
+        XCTAssertEqual(minPinch.scale, 0.8, accuracy: 0.001)
+        let maxPinch = PreviewGestureLogic.pinchUpdate(baseScale: 3, baseOffset: .zero, magnification: 4, startLocation: CGPoint(x: 200, y: 400), canvasSize: canvas)
+        XCTAssertEqual(maxPinch.scale, PreviewGestureLogic.maxScale * 1.2, accuracy: 0.001)
+
+        // 7. 边界夹紧与缩放归位
+        let baseImg = CGSize(width: 400, height: 300)
+        // 2× 时图片 800×600，画布 400×800 → 横向最多偏 ±200，纵向不超过画布故夹为 0
+        let clamped = PreviewGestureLogic.clampedOffset(CGSize(width: 350, height: -90), baseImageSize: baseImg, scale: 2, canvasSize: canvas)
+        XCTAssertEqual(clamped.width, 200, accuracy: 0.001)
+        XCTAssertEqual(clamped.height, 0, accuracy: 0.001)
+
+        // 小于 resetZoomThreshold (1.05) 归位 1×
+        let reset = PreviewGestureLogic.settleZoom(scale: 1.03, offset: CGSize(width: 50, height: 20), baseImageSize: baseImg, canvasSize: canvas)
+        XCTAssertTrue(reset.didReset)
+        XCTAssertEqual(reset.scale, 1, accuracy: 0.001)
+        XCTAssertEqual(reset.offset, .zero)
+
+        // 超过 maxScale (5.0) 限幅至 5.0 并按 5.0 重新夹紧偏移
+        let capped = PreviewGestureLogic.settleZoom(scale: 5.8, offset: CGSize(width: 9999, height: -9999), baseImageSize: baseImg, canvasSize: canvas)
+        XCTAssertFalse(capped.didReset)
+        XCTAssertEqual(capped.scale, 5, accuracy: 0.001)
+        // 5× 时图片 2000×1500，画布 400×800 → mx = 800, my = 350
+        XCTAssertEqual(capped.offset.width, 800, accuracy: 0.001)
+        XCTAssertEqual(capped.offset.height, -350, accuracy: 0.001)
+    }
 }

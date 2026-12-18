@@ -28,11 +28,13 @@
 		3E45D53F7AFBDF56529446CF /* AppShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37262552F84556E74C66F4C5 /* AppShortcuts.swift */; };
 		48728754CEFE662B227D566E /* RemoteSession+Queue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 910C0E6B6E878D4E095EBB5F /* RemoteSession+Queue.swift */; };
 		4BF86FE7CE0BC9485AD18F1C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA83EAF792D5624EEA3CE11 /* Models.swift */; };
+		545CFCCAF5B73FEBA9D8A80C /* WallPreviewCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16F015E27D546C1E9C40263 /* WallPreviewCanvas.swift */; };
 		62AEB37BC6565BD3546A9CE1 /* OfflineCacheSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E889EE0A5B2F87C3F2A883F6 /* OfflineCacheSection.swift */; };
 		6360079382418D5385977F25 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA3660DB88F64E7D64A4B9 /* Intents.swift */; };
 		679FCD5B5F3188967A723F62 /* WallpapersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27D8BD3049F3539DD7DA7537 /* WallpapersView.swift */; };
 		695F85C3B4BD9A53C77CB8F3 /* SettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7B5E8EBEC71B92C27E0F19 /* SettingsSection.swift */; };
 		69B1EC2E2F6D67EBB58E6001 /* WidgetReload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442B2E2EDAFCEC723F7A4D25 /* WidgetReload.swift */; };
+		6E1455241701EA350ED56E5A /* DashboardComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F99EFFFAD1588132EAE46C5 /* DashboardComponents.swift */; };
 		6E3D7151A168E47303C15F31 /* RemoteSessionDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B88EDB095551E9EE240288D1 /* RemoteSessionDemo.swift */; };
 		7012C29BB4CC01CBD3B368FA /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22FA460C376FBA22B55E217F /* WidgetViews.swift */; };
 		82A8E7782588453DF10F5E5F /* RemoteConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16F77506E915A3844231E84A /* RemoteConnection.swift */; };
@@ -135,6 +137,7 @@
 		39AE057372FB8B94ED8C878A /* AppSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSupport.swift; sourceTree = "<group>"; };
 		442B2E2EDAFCEC723F7A4D25 /* WidgetReload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetReload.swift; sourceTree = "<group>"; };
 		4E2CF36D4F4743785C376FFE /* ShiJing.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShiJing.entitlements; sourceTree = "<group>"; };
+		4F99EFFFAD1588132EAE46C5 /* DashboardComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardComponents.swift; sourceTree = "<group>"; };
 		51973C6B54D5C302A82E3E3F /* ShiJingWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShiJingWidget.swift; sourceTree = "<group>"; };
 		57D7F2A21A98AC8FD6910260 /* RemoteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSession.swift; sourceTree = "<group>"; };
 		5B664321E5DAC9977CDA08D4 /* Glass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glass.swift; sourceTree = "<group>"; };
@@ -158,6 +161,7 @@
 		B88EDB095551E9EE240288D1 /* RemoteSessionDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionDemo.swift; sourceTree = "<group>"; };
 		BCA83EAF792D5624EEA3CE11 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		C083A13F84FAF5ED42216ED9 /* MacRelocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRelocator.swift; sourceTree = "<group>"; };
+		C16F015E27D546C1E9C40263 /* WallPreviewCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallPreviewCanvas.swift; sourceTree = "<group>"; };
 		CC47C75EB7099BA6F8FD9CCD /* PhotoLibrarySaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibrarySaver.swift; sourceTree = "<group>"; };
 		D01C5B79E76718A41613DDDB /* TestFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFixtures.swift; sourceTree = "<group>"; };
 		D312A6D521567C089FF18F3E /* ConnectionUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionUI.swift; sourceTree = "<group>"; };
@@ -229,6 +233,7 @@
 				39AE057372FB8B94ED8C878A /* AppSupport.swift */,
 				EBBECD2386D5DFE983684B8F /* Assets.xcassets */,
 				D312A6D521567C089FF18F3E /* ConnectionUI.swift */,
+				4F99EFFFAD1588132EAE46C5 /* DashboardComponents.swift */,
 				A5CD57E5BA5441C8D0006947 /* DashboardView.swift */,
 				1D3985EA530FD9B5DAE6CBAB /* Discovery.swift */,
 				5B664321E5DAC9977CDA08D4 /* Glass.swift */,
@@ -267,6 +272,7 @@
 				203CA0AF52AC6DFA30E981A8 /* WallActions.swift */,
 				27D8BD3049F3539DD7DA7537 /* WallpapersView.swift */,
 				DB7F89AA01677C0EB4EEDE4A /* WallPreview.swift */,
+				C16F015E27D546C1E9C40263 /* WallPreviewCanvas.swift */,
 				86B975A8ED3B736EB52565B8 /* WallPreviewChrome.swift */,
 				38AF1D43919240891880241F /* WallPreviewComponents.swift */,
 				4B4F561ECE75FDCA5FDCA861 /* Shared */,
@@ -416,6 +422,7 @@
 				D256E21EA10486F549DE3869 /* AppSupport.swift in Sources */,
 				CB1F3EE7F92F5301A9C24BD6 /* ConnectionUI.swift in Sources */,
 				DB0BA3D2BFD8ECE76A53EA36 /* CoreLogic.swift in Sources */,
+				6E1455241701EA350ED56E5A /* DashboardComponents.swift in Sources */,
 				099E53CA17FB750EED57745A /* DashboardView.swift in Sources */,
 				21220E16DFE4ED934EEDE0FB /* Discovery.swift in Sources */,
 				F3413348AA26794612633F8A /* Glass.swift in Sources */,
@@ -456,6 +463,7 @@
 				A4E3CFA397697B3F183F16F8 /* SlideshowView.swift in Sources */,
 				042F5408C9309D785A58EE6B /* WallActions.swift in Sources */,
 				FF9B90C2D43F0864EF77A022 /* WallPreview.swift in Sources */,
+				545CFCCAF5B73FEBA9D8A80C /* WallPreviewCanvas.swift in Sources */,
 				EEBAEEC1CB19F5885A3B7D08 /* WallPreviewChrome.swift in Sources */,
 				1D97AA903EBEF8A9BE12A696 /* WallPreviewComponents.swift in Sources */,
 				679FCD5B5F3188967A723F62 /* WallpapersView.swift in Sources */,
