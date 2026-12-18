@@ -343,12 +343,7 @@ func (rs *remoteServer) wallAction(w http.ResponseWriter, r *http.Request, act f
 	var msg string
 	if !rs.onMainOrFail(w, func() {
 		a := rs.a
-		if a.running {
-			msg = "正在换壁纸，等换完再整理"
-			return
-		}
-		if a.isDeletingOriginal() {
-			msg = "正在删除原图，请稍候"
+		if msg = a.wallActionBlockedReason(); msg != "" {
 			return
 		}
 		path := filepath.Join(a.walls.dir, name)
@@ -405,17 +400,12 @@ func (rs *remoteServer) handleWallDelete(w http.ResponseWriter, r *http.Request,
 	)
 	if !rs.onMainOrFail(w, func() {
 		a := rs.a
-		if a.running {
-			msg = "正在换壁纸，等换完再整理"
+		if msg = a.wallActionBlockedReason(); msg != "" {
 			return
 		}
 		path = filepath.Join(a.walls.dir, name)
 		if strings.ContainsRune(name, '/') || !slices.Contains(a.walls.all, path) {
 			msg = "这张壁纸已经不在壁纸文件夹里了"
-			return
-		}
-		if a.isDeletingOriginal() {
-			msg = "正在删除原图，请稍候"
 			return
 		}
 		src = a.wallSource(path)

@@ -1,11 +1,37 @@
 //go:build darwin
 
-package main
+package imagedec
 
 import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func writeGrayPNG(t *testing.T, path string, w, h int) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	c := color.RGBA{200, 200, 200, 255}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // 检查 ImageIO 解码的尺寸和颜色。
 func TestSystemDecode(t *testing.T) {
@@ -16,8 +42,8 @@ func TestSystemDecode(t *testing.T) {
 		{100, 50, 100, 50},   // 比目标小：不放大
 	} {
 		p := filepath.Join(dir, "x.png")
-		writePNG(t, p, c.w, c.h)
-		img := systemDecode(p, 200)
+		writeGrayPNG(t, p, c.w, c.h)
+		img := SystemDecode(p, 200)
 		if img == nil {
 			t.Fatalf("%dx%d 解码失败", c.w, c.h)
 		}
@@ -28,7 +54,7 @@ func TestSystemDecode(t *testing.T) {
 			t.Errorf("中间应是灰色 200，实际 %d %d %d", r>>8, g>>8, b>>8)
 		}
 	}
-	if systemDecode(filepath.Join(dir, "没有.jpg"), 200) != nil {
+	if SystemDecode(filepath.Join(dir, "没有.jpg"), 200) != nil {
 		t.Error("不存在的文件应返回 nil")
 	}
 }

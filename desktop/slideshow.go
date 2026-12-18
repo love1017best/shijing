@@ -97,7 +97,7 @@ func (a *app) slideInterval() time.Duration {
 // openSlideshowOf 从指定壁纸开始进入幻灯片模式（铺满当前窗口，可随时切全屏）。
 func (a *app) openSlideshowOf(wall string) {
 	all := a.walls.all
-	if len(all) == 0 || a.running || a.isDeletingOriginal() {
+	if len(all) == 0 || a.isBusy() {
 		return
 	}
 	if !slices.Contains(all, wall) {

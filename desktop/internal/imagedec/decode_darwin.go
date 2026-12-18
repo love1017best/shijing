@@ -1,6 +1,6 @@
 //go:build darwin
 
-package main
+package imagedec
 
 import (
 	"image"
@@ -11,11 +11,11 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// systemDecode 用 macOS 的 ImageIO 解码：读文件时就按目标尺寸解（JPEG 可以只解缩小后的版本），
+// SystemDecode 用 macOS 的 ImageIO 解码：读文件时就按目标尺寸解（JPEG 可以只解缩小后的版本），
 // 比 Go 的 image/jpeg 先解出几千万像素再缩快好几倍；还会按 EXIF 方向转正、按色彩配置转成 sRGB。
 // mygo 构建时关掉了 cgo（CGO_ENABLED=0），所以和 MyGo 自己一样用 purego 直接调系统框架。
 // 失败返回 nil，调用方退回纯 Go 解码。
-func systemDecode(path string, width int) image.Image {
+func SystemDecode(path string, width int) image.Image {
 	io := loadImageIO()
 	if io == nil || path == "" {
 		return nil

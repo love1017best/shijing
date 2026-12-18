@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"desktop/internal/diaglog"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,7 +49,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		}
 	}
 	dataDir := filepath.Dir(a.cfgPath)
-	logDir := diagLogDir(dataDir)
+	logDir := diaglog.Dir(dataDir)
 	group(c, "信息", "图标取自 Lucide（ISC 许可）。",
 		infoRow(iconUser, "作者", author, nil),
 		infoRow(iconTag, "版本", a.versionLabel(), nil),

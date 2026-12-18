@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"desktop/core"
+	"desktop/internal/diaglog"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -35,25 +36,25 @@ func main() {
 		}
 	}
 	var mirror io.Writer
-	if isTerminal(os.Stderr) {
+	if diaglog.IsTerminal(os.Stderr) {
 		mirror = os.Stderr
 	}
-	diag, err := openDiagLogger(dataDir, mirror)
+	diag, err := diaglog.Open(dataDir, mirror)
 	if err != nil {
 		log.Printf("初始化诊断日志失败: %v", err)
 	} else {
 		defer diag.Close()
 		log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
 		log.SetOutput(diag)
-		if err := diag.installCrashOutput(); err != nil {
-			diag.printf("CRASH", "设置崩溃转储输出失败: %v", err)
+		if err := diag.InstallCrashOutput(); err != nil {
+			diag.Printf("CRASH", "设置崩溃转储输出失败: %v", err)
 		}
-		crashSize, crashAt := diag.crashLogInfo()
+		crashSize, crashAt := diag.CrashLogInfo()
 		if crashSize > 0 {
-			diag.printf("BOOT", "进程启动 go=%s %s/%s crash_log_bytes=%d crash_log_mtime=%s",
+			diag.Printf("BOOT", "进程启动 go=%s %s/%s crash_log_bytes=%d crash_log_mtime=%s",
 				runtime.Version(), runtime.GOOS, runtime.GOARCH, crashSize, crashAt.Format(time.RFC3339))
 		} else {
-			diag.printf("BOOT", "进程启动 go=%s %s/%s crash_log_bytes=0",
+			diag.Printf("BOOT", "进程启动 go=%s %s/%s crash_log_bytes=0",
 				runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		}
 	}

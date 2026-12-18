@@ -155,8 +155,8 @@ func (rs *remoteServer) handleProfileSwitch(w http.ResponseWriter, r *http.Reque
 	var dirs []string
 	if !rs.onMainOrFail(w, func() {
 		a := rs.a
-		if a.running {
-			status, errMsg = http.StatusConflict, "正在更换壁纸，等完成后再切换方案"
+		if reason := a.profileSwitchBlockedReason(); reason != "" {
+			status, errMsg = http.StatusConflict, reason
 			return
 		}
 		if _, ok := a.cfg.FindProfile(name); !ok {
@@ -220,8 +220,8 @@ func (rs *remoteServer) handleUndo(w http.ResponseWriter, r *http.Request, dev s
 	if !rs.onMainOrFail(w, func() {
 		a := rs.a
 		switch {
-		case a.running:
-			msg = "正在更换壁纸，等更换完成后再撤销"
+		case a.undoBlockedReason() != "":
+			msg = a.undoBlockedReason()
 		case len(a.undo) == 0:
 			msg = "没有可以撤销的移出"
 		default:

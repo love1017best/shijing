@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"desktop/internal/imagedec"
 )
 
 // 缩略图和横幅图的磁盘缓存：缩小后的图存成 JPEG 放在数据目录的 thumbs/ 里，下次打开应用直接读，
@@ -61,7 +63,7 @@ func toRGBA(img image.Image) *image.RGBA {
 
 // decodeCachedThumb 从磁盘缓存读回图片并直接产出 *image.RGBA（优先用 ImageIO 硬件解码）。
 func decodeCachedThumb(file string, width int) image.Image {
-	if img := systemDecode(file, width); img != nil {
+	if img := imagedec.SystemDecode(file, width); img != nil {
 		return img
 	}
 	f, err := os.Open(file)

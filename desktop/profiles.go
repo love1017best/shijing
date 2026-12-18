@@ -28,11 +28,8 @@ func (a *app) saveProfile(name string) error {
 
 // applyProfile 切换到指定名称的配置方案；运行中或删除原图期间拒绝切换。
 func (a *app) applyProfile(name string) error {
-	if a.running {
-		return errors.New("正在更换壁纸，等完成后再切换方案")
-	}
-	if a.isDeletingOriginal() {
-		return errors.New("正在删除原图，请稍候")
+	if reason := a.profileSwitchBlockedReason(); reason != "" {
+		return errors.New(reason)
 	}
 	a.syncConfigFromShadow()
 	oldDest := a.cfg.DestDir

@@ -83,7 +83,7 @@ func (a *app) trayProfilesMenu() *mygo.MenuItem {
 	sub := make([]*mygo.MenuItem, 0, len(a.cfg.Profiles)+3)
 	sub = append(sub, &mygo.MenuItem{Label: "切换并换一批", Disabled: true})
 	only := make([]*mygo.MenuItem, 0, len(a.cfg.Profiles))
-	busy := a.running || a.isDeletingOriginal()
+	busy := a.isBusy()
 	for _, p := range a.cfg.Profiles {
 		name := p.Name
 		active := name == a.cfg.ActiveProfile

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"desktop/core"
+	"desktop/internal/imagedec"
 
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
@@ -408,7 +409,7 @@ func decodeThumbsAt(files []string, width int) map[string]image.Image {
 
 // loadScaled 解码一张图片并缩到 width 像素宽（不放大）。优先用系统的 ImageIO（systemDecode），不行再用纯 Go 解码。
 func loadScaled(path string, width int) image.Image {
-	if img := systemDecode(path, width); img != nil {
+	if img := imagedec.SystemDecode(path, width); img != nil {
 		return img
 	}
 	f, err := os.Open(path)
