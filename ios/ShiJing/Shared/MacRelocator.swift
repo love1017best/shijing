@@ -11,6 +11,7 @@ enum MacRelocator {
         var name: String
         var serviceName: String
         var serverID: String?
+        var tlsFingerprint: String?
     }
 
     /// 把 Bonjour 端点解析成 IPv4 地址和端口：建立 TCP 连接后读取对端地址。
@@ -55,22 +56,28 @@ enum MacRelocator {
     }
 
     /// 按 serverID（优先，经 TXT 记录精准匹配）或 serviceName（兜底，兼容旧版桌面端）重新定位 Mac，
-    /// 并通过不带令牌的 `GET /api/info` 核对身份后才返回新地址，防止把配对令牌发给局域网里的同名机器。
-    static func locate(serverID: String?, serviceName: String?, timeout: TimeInterval = 3.5) async -> ResolvedMac? {
+    /// 并通过不带令牌的 `GET /api/info` 核对身份与 TLS 证书指纹后才返回新地址，防止把配对令牌发给局域网里的同名机器。
+    static func locate(
+        serverID: String?,
+        serviceName: String?,
+        tlsFingerprint: String? = nil,
+        timeout: TimeInterval = 3.5
+    ) async -> ResolvedMac? {
         let cleanID = serverID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetID = (cleanID?.isEmpty == false) ? cleanID : nil
         let cleanSvc = serviceName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetSvc = (cleanSvc?.isEmpty == false) ? cleanSvc : nil
+        let expectedFP = normalizeTLSFingerprint(tlsFingerprint)
         guard targetID != nil || targetSvc != nil else { return nil }
 
         let deadline = Date().addingTimeInterval(timeout)
-        let candidate: (endpoint: NWEndpoint, serviceName: String)?
+        let candidate: (endpoint: NWEndpoint, serviceName: String, tlsFP: String?)?
 
         if let targetID {
             let browseBudget = min(max(timeout * 0.6, 1.2), 2.5)
             candidate = await browse(serverID: targetID, fallbackServiceName: targetSvc, timeout: browseBudget)
         } else if let targetSvc {
-            candidate = (.service(name: targetSvc, type: serviceType, domain: "local.", interface: nil), targetSvc)
+            candidate = (.service(name: targetSvc, type: serviceType, domain: "local.", interface: nil), targetSvc, nil)
         } else {
             candidate = nil
         }
@@ -82,8 +89,10 @@ enum MacRelocator {
             return nil
         }
 
+        // 已知指纹时强制用预期指纹走 HTTPS 探测，在握手阶段直接校验；未知时优先用 TXT 广播的指纹
+        let probeFP = expectedFP ?? candidate.tlsFP
         let probeBudget = min(max(deadline.timeIntervalSinceNow, 1.5), 3.0)
-        guard let probe = try? APIClient(address: addr, token: nil),
+        guard let probe = try? APIClient(address: addr, token: nil, tlsFingerprint: probeFP),
               let info = try? await probe.info(timeout: probeBudget),
               info.app == "拾景" else {
             return nil
@@ -93,19 +102,29 @@ enum MacRelocator {
         if let targetID, info.serverId != targetID {
             return nil
         }
+        let actualFP = normalizeTLSFingerprint(info.tlsFp)
+        if let expectedFP, let actualFP, actualFP != expectedFP {
+            return nil
+        }
 
         return ResolvedMac(
             address: addr,
             name: info.name,
             serviceName: candidate.serviceName,
-            serverID: info.serverId ?? targetID
+            serverID: info.serverId ?? targetID,
+            tlsFingerprint: actualFP ?? expectedFP ?? candidate.tlsFP
         )
     }
 
     /// 供小组件与快捷指令使用：连接旧地址失败后在短预算内按 Bonjour 重新定位，核对后回写共享钥匙串。
     static func recoverCurrentMac(_ mac: CurrentMac, timeout: TimeInterval = 3.0) async -> CurrentMac? {
         guard mac.serverID != nil || mac.serviceName != nil else { return nil }
-        guard let resolved = await locate(serverID: mac.serverID, serviceName: mac.serviceName, timeout: timeout) else {
+        guard let resolved = await locate(
+            serverID: mac.serverID,
+            serviceName: mac.serviceName,
+            tlsFingerprint: mac.tlsFingerprint,
+            timeout: timeout
+        ) else {
             return nil
         }
         var updated = mac
@@ -116,15 +135,19 @@ enum MacRelocator {
         if let sid = resolved.serverID, !sid.isEmpty {
             updated.serverID = sid
         }
+        if let fp = resolved.tlsFingerprint, !fp.isEmpty {
+            updated.tlsFingerprint = fp
+        }
         if updated != mac {
             updated.save(reloadWidgets: false)
         }
         return updated
     }
 
-    /// 是否属于网络层连接失败（而非服务端返回 401/4xx/5xx、主动取消或完全无网络），适合触发 Bonjour 地址恢复。
+    /// 是否属于网络层连接失败（或旧 IP 被他人占用引发的证书不匹配），适合触发 Bonjour 地址恢复。
     static func isNetworkFailure(_ error: Error) -> Bool {
         if error is CancellationError { return false }
+        if case APIError.tlsFingerprintMismatch = error { return true }
         if error is APIError { return false }
         if let u = error as? URLError {
             switch u.code {
@@ -142,24 +165,30 @@ enum MacRelocator {
         serverID: String,
         fallbackServiceName: String?,
         timeout: TimeInterval
-    ) async -> (endpoint: NWEndpoint, serviceName: String)? {
+    ) async -> (endpoint: NWEndpoint, serviceName: String, tlsFP: String?)? {
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: serviceType, domain: nil), using: .tcp)
         let state = BrowseState()
-        let once = Once<(NWEndpoint, String)?>()
+        let once = Once<(NWEndpoint, String, String?)?>()
 
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (cont: CheckedContinuation<(NWEndpoint, String)?, Never>) in
+            await withCheckedContinuation { (cont: CheckedContinuation<(NWEndpoint, String, String?)?, Never>) in
                 once.set(cont)
                 browser.browseResultsChangedHandler = { results, _ in
                     for r in results {
                         guard case let .service(name, _, _, _) = r.endpoint else { continue }
-                        if case let .bonjour(txt) = r.metadata, txt["id"] == serverID {
-                            once.resume(.success((r.endpoint, name)))
+                        var txtID: String?
+                        var txtFP: String?
+                        if case let .bonjour(txt) = r.metadata {
+                            txtID = txt["id"]
+                            txtFP = normalizeTLSFingerprint(txt["fp"])
+                        }
+                        if txtID == serverID {
+                            once.resume(.success((r.endpoint, name, txtFP)))
                             browser.cancel()
                             return
                         }
                         if let fallbackServiceName, name == fallbackServiceName {
-                            state.setFallback((r.endpoint, name))
+                            state.setFallback((r.endpoint, name, txtFP))
                         }
                     }
                 }
@@ -184,15 +213,15 @@ enum MacRelocator {
 
 private final class BrowseState: @unchecked Sendable {
     private let lock = NSLock()
-    private var item: (NWEndpoint, String)?
+    private var item: (NWEndpoint, String, String?)?
 
-    func setFallback(_ value: (NWEndpoint, String)) {
+    func setFallback(_ value: (NWEndpoint, String, String?)) {
         lock.lock()
         item = value
         lock.unlock()
     }
 
-    func fallback() -> (NWEndpoint, String)? {
+    func fallback() -> (NWEndpoint, String, String?)? {
         lock.lock()
         defer { lock.unlock() }
         return item
@@ -200,7 +229,7 @@ private final class BrowseState: @unchecked Sendable {
 }
 
 /// 只恢复一次的 continuation（回调、超时、取消三者谁先到算谁）。
-private final class Once<T>: @unchecked Sendable {
+private final class Once<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var cont: CheckedContinuation<T, Error>?
     private var nonThrowingCont: CheckedContinuation<T, Never>?

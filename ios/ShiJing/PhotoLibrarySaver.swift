@@ -18,7 +18,7 @@ enum PhotoLibrarySaver {
     static func saveOriginal(
         name: String,
         cachedURL: URL?,
-        download: () async throws -> URL
+        download: @Sendable () async throws -> URL
     ) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {

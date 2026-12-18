@@ -1,18 +1,105 @@
+import CryptoKit
 import Foundation
 import OSLog
+import Security
 
 enum APIError: LocalizedError {
     /// 令牌无效：没配对，或者在电脑上取消了配对
     case unauthorized(String)
+    /// 自签名 TLS 证书指纹与配对记录不匹配
+    case tlsFingerprintMismatch
     case server(status: Int, message: String)
     case badResponse
 
     var errorDescription: String? {
         switch self {
         case .unauthorized(let m): m
+        case .tlsFingerprintMismatch: "电脑的安全证书与配对记录不符，请确认连接的是同一台 Mac，或重新配对后再试"
         case .server(_, let m): m
         case .badResponse: "电脑返回的内容无法解析，两边的拾景版本可能不一致"
         }
+    }
+}
+
+/// 校验证书叶节点 SHA-256 指纹的 URLSession 代理（TOFU 钉扎）。
+private final class TLSPinDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    let expectedFingerprint: String
+    private let lock = NSLock()
+    private var lastMismatchAt: Date?
+
+    init(expectedFingerprint: String) {
+        self.expectedFingerprint = expectedFingerprint
+    }
+
+    func hadRecentMismatch(within seconds: TimeInterval = 5) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let at = lastMismatchAt else { return false }
+        return Date().timeIntervalSince(at) <= seconds
+    }
+
+    private func recordMismatch() {
+        lock.lock()
+        lastMismatchAt = Date()
+        lock.unlock()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else {
+            recordMismatch()
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let der = SecCertificateCopyData(leaf) as Data
+        let digest = SHA256.hash(data: der)
+        let fp = digest.map { String(format: "%02x", $0) }.joined()
+        if fp == expectedFingerprint {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            recordMismatch()
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+    }
+}
+
+/// 按证书指纹复用的 URLSession 连接池（control / image / prefetch 三条隔离），避免频繁建连接池泄漏。
+private final class TLSPinSessionPool: @unchecked Sendable {
+    struct Entry {
+        let delegate: TLSPinDelegate
+        let control: URLSession
+        let image: URLSession
+        let prefetch: URLSession
+    }
+
+    static let shared = TLSPinSessionPool()
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    func entry(for fingerprint: String, makeConfig: (Int) -> URLSessionConfiguration) -> Entry {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = entries[fingerprint] {
+            return existing
+        }
+        let delegate = TLSPinDelegate(expectedFingerprint: fingerprint)
+        let e = Entry(
+            delegate: delegate,
+            control: URLSession(configuration: makeConfig(6), delegate: delegate, delegateQueue: nil),
+            image: URLSession(configuration: makeConfig(6), delegate: delegate, delegateQueue: nil),
+            prefetch: URLSession(configuration: makeConfig(3), delegate: delegate, delegateQueue: nil)
+        )
+        entries[fingerprint] = e
+        return e
     }
 }
 
@@ -20,14 +107,18 @@ enum APIError: LocalizedError {
 struct APIClient: Sendable {
     let base: URL
     let token: String?
+    /// 非空时启用 HTTPS + HTTP/2，并严格校验服务端叶证书 SHA-256 指纹。
+    let tlsFingerprint: String?
 
-    init(address: MacAddress, token: String?) throws {
-        guard let url = address.baseURL else { throw APIError.badResponse }
+    init(address: MacAddress, token: String?, tlsFingerprint: String? = nil) throws {
+        let fp = normalizeTLSFingerprint(tlsFingerprint)
+        guard let url = address.baseURL(https: fp != nil) else { throw APIError.badResponse }
         base = url
         self.token = token
+        self.tlsFingerprint = fp
     }
 
-    private static func makeSession(maxConnections: Int) -> URLSession {
+    private static func makeConfiguration(maxConnections: Int) -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30 // 事件流每 15 秒有一次保活，不会被这个超时打断
         cfg.waitsForConnectivity = false
@@ -37,13 +128,51 @@ struct APIClient: Sendable {
         // 小组件一直是这样关的，App 也一起关掉；旧的缓存由 ShiJingApp 启动时清一次。
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
+        return cfg
     }
 
-    /// 拆分为三条独立连接池，避免 HTTP/1.1 单主机 4 连接被 SSE + 3 路后台原图预取占满而饿死前台控制与看图。
-    private static let controlSession = makeSession(maxConnections: 6)
-    private static let imageSession = makeSession(maxConnections: 6)
-    private static let prefetchSession = makeSession(maxConnections: 3)
+    /// 拆分为三条独立连接池，避免明文 HTTP/1.1 单主机连接被 SSE + 3 路后台原图预取占满而饿死前台控制与看图。
+    private static let plainControlSession = URLSession(configuration: makeConfiguration(maxConnections: 6))
+    private static let plainImageSession = URLSession(configuration: makeConfiguration(maxConnections: 6))
+    private static let plainPrefetchSession = URLSession(configuration: makeConfiguration(maxConnections: 3))
+
+    private var controlSession: URLSession {
+        guard let fp = tlsFingerprint else { return Self.plainControlSession }
+        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).control
+    }
+
+    private var imageSession: URLSession {
+        guard let fp = tlsFingerprint else { return Self.plainImageSession }
+        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).image
+    }
+
+    private var prefetchSession: URLSession {
+        guard let fp = tlsFingerprint else { return Self.plainPrefetchSession }
+        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).prefetch
+    }
+
+    private var pinDelegate: TLSPinDelegate? {
+        guard let fp = tlsFingerprint else { return nil }
+        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).delegate
+    }
+
+    /// 若本次传输错误由 TLS 指纹校验拒绝引起，转换为明确的 APIError.tlsFingerprintMismatch。
+    private func mapTransportError(_ error: Error) -> Error {
+        guard !Task.isCancelled, let delegate = pinDelegate else { return error }
+        if let u = error as? URLError {
+            switch u.code {
+            case .cancelled, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .secureConnectionFailed:
+                if delegate.hadRecentMismatch() {
+                    return APIError.tlsFingerprintMismatch
+                }
+            default:
+                break
+            }
+        }
+        return error
+    }
 
     /// 每次解码新建一个：JSONDecoder 不是为并发使用设计的，而请求、事件流、
     /// 小组件会同时在解不同的响应（事件流在轮询循环里、图片在并发任务里）。
@@ -54,7 +183,7 @@ struct APIClient: Sendable {
         return d
     }
 
-    private func request(_ method: String, _ path: String, body: [String: Any]? = nil, timeout: TimeInterval = 15) -> URLRequest {
+    private func request(_ method: String, _ path: String, body: [String: any Sendable]? = nil, timeout: TimeInterval = 15) -> URLRequest {
         var req = URLRequest(url: base.appending(path: path))
         req.httpMethod = method
         req.timeoutInterval = timeout
@@ -69,7 +198,13 @@ struct APIClient: Sendable {
     private static let logger = Logger(subsystem: "com.love1017best.shijing", category: "APIClient")
 
     private func send<T: Decodable>(_ req: URLRequest, as: T.Type) async throws -> T {
-        let (data, resp) = try await Self.controlSession.data(for: req)
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await controlSession.data(for: req)
+        } catch {
+            throw mapTransportError(error)
+        }
         try Self.check(resp, data: data)
         do {
             return try Self.makeDecoder().decode(T.self, from: data)
@@ -101,20 +236,20 @@ struct APIClient: Sendable {
     /// 请求配对：电脑上会弹出 6 位配对码。id 是这台设备的固定标识（两台都叫「iPhone」时靠它分开）。
     func pairStart(device: String, id: String? = nil) async throws {
         struct R: Decodable { var expiresIn: Int }
-        var body: [String: Any] = ["device": device]
+        var body: [String: any Sendable] = ["device": device]
         if let id, !id.isEmpty { body["id"] = id }
         _ = try await send(request("POST", "api/pair/start", body: body), as: R.self)
     }
 
-    /// 输入配对码，成功时返回令牌、电脑名和本机标识。扫码配对时带上自己的设备名和标识（电脑那边的请求是它自己
+    /// 输入配对码，成功时返回令牌、电脑名、本机标识和 TLS 证书指纹。扫码配对时带上自己的设备名和标识（电脑那边的请求是它自己
     /// 发起的，不知道是哪台手机扫的）。
-    func pairFinish(code: String, device: String? = nil, id: String? = nil) async throws -> (token: String, name: String, serverId: String?) {
-        struct R: Decodable { var token: String; var name: String; var serverId: String? }
-        var body: [String: Any] = ["code": code]
+    func pairFinish(code: String, device: String? = nil, id: String? = nil) async throws -> (token: String, name: String, serverId: String?, tlsFp: String?) {
+        struct R: Decodable { var token: String; var name: String; var serverId: String?; var tlsFp: String? }
+        var body: [String: any Sendable] = ["code": code]
         if let device, !device.isEmpty { body["device"] = device }
         if let id, !id.isEmpty { body["id"] = id }
         let r = try await send(request("POST", "api/pair/finish", body: body), as: R.self)
-        return (r.token, r.name, r.serverId)
+        return (r.token, r.name, r.serverId, normalizeTLSFingerprint(r.tlsFp))
     }
 
     func state(timeout: TimeInterval = 15) async throws -> RemoteState {
@@ -140,8 +275,14 @@ struct APIClient: Sendable {
     /// `prefetch` 为 true 时使用独立的后台预取连接池，不挤占前台看图和控制请求。
     func imageData(_ name: String, kind: ImageKind, timeout: TimeInterval? = nil, prefetch: Bool = false) async throws -> Data {
         let req = request("GET", "api/wallpapers/\(name)/\(kind.rawValue)", timeout: timeout ?? (kind.isLarge ? 30 : 15))
-        let session = prefetch ? Self.prefetchSession : Self.imageSession
-        let (data, resp) = try await session.data(for: req)
+        let session = prefetch ? prefetchSession : imageSession
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            throw mapTransportError(error)
+        }
         try Self.check(resp, data: data)
         return data
     }
@@ -160,13 +301,13 @@ struct APIClient: Sendable {
     // MARK: 设置、日志、记录（第 3 期）
 
     /// 改常用设置：只传要改的字段（键名同 RemoteSettings 的蛇形命名）。
-    func updateSettings(_ changes: [String: Any]) async throws -> RemoteState {
+    func updateSettings(_ changes: [String: any Sendable]) async throws -> RemoteState {
         try await send(request("POST", "api/settings", body: changes), as: RemoteState.self)
     }
 
     /// 切换配置方案（场景预设）；run 为 true 时切换后立即换一批，deleteOriginals 控制是否删除不合格原图。
     func switchProfile(_ name: String, run: Bool = false, deleteOriginals: Bool = false) async throws -> RemoteState {
-        let body: [String: Any] = ["name": name, "run": run, "delete": deleteOriginals]
+        let body: [String: any Sendable] = ["name": name, "run": run, "delete": deleteOriginals]
         return try await send(request("POST", "api/profiles/switch", body: body, timeout: run ? 20 : 15), as: RemoteState.self)
     }
 
@@ -189,7 +330,7 @@ struct APIClient: Sendable {
 
     /// 从「不再选」名单里拿掉：paths 为 nil 时全部恢复。返回剩下的名单。
     func restoreExcluded(_ paths: [String]?) async throws -> [ExcludedItem] {
-        let body: [String: Any] = paths.map { ["paths": $0] } ?? ["all": true]
+        let body: [String: any Sendable] = paths.map { ["paths": $0] } ?? ["all": true]
         return try await send(request("POST", "api/excluded/restore", body: body), as: ExcludedR.self).items
     }
 
@@ -200,7 +341,7 @@ struct APIClient: Sendable {
 
     /// 取消电脑上排队的删除原图：path 为 nil 时全部取消。返回取消后的状态。
     func cancelPending(_ path: String?) async throws -> RemoteState {
-        let body: [String: Any] = path.map { ["path": $0] } ?? ["all": true]
+        let body: [String: any Sendable] = path.map { ["path": $0] } ?? ["all": true]
         return try await send(request("POST", "api/pending/cancel", body: body), as: RemoteState.self)
     }
 
@@ -219,7 +360,13 @@ struct APIClient: Sendable {
         if let etag, !etag.isEmpty {
             req.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
-        let (data, resp) = try await Self.controlSession.data(for: req)
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await controlSession.data(for: req)
+        } catch {
+            throw mapTransportError(error)
+        }
         if let http = resp as? HTTPURLResponse, http.statusCode == 304 {
             return nil
         }
@@ -239,8 +386,14 @@ struct APIClient: Sendable {
     /// 所以 30 秒够传几十 MB；连不上电脑时也只要等这么久，不用原来的 120 秒（点一下干等两分钟）。
     func downloadOriginal(_ name: String, prefetch: Bool = false) async throws -> URL {
         let req = request("GET", "api/wallpapers/\(name)/original", timeout: 30)
-        let session = prefetch ? Self.prefetchSession : Self.imageSession
-        let (tmp, resp) = try await session.download(for: req)
+        let session = prefetch ? prefetchSession : imageSession
+        let tmp: URL
+        let resp: URLResponse
+        do {
+            (tmp, resp) = try await session.download(for: req)
+        } catch {
+            throw mapTransportError(error)
+        }
         // 只有文件很小（多半是错误响应的文字）时才读进内存——原图有几十 MB，不能整份读
         let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path)
         let size = (attrs?[.size] as? NSNumber)?.intValue ?? Int.max
@@ -263,10 +416,18 @@ struct APIClient: Sendable {
     /// 状态事件流（SSE）：连上先收到一次当前状态，之后状态变了就收到一次。
     func events() -> AsyncThrowingStream<RemoteState, Error> {
         let req = request("GET", "api/events", timeout: 30)
+        let session = controlSession
+        let client = self
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let (bytes, resp) = try await Self.controlSession.bytes(for: req)
+                    let bytes: URLSession.AsyncBytes
+                    let resp: URLResponse
+                    do {
+                        (bytes, resp) = try await session.bytes(for: req)
+                    } catch {
+                        throw client.mapTransportError(error)
+                    }
                     if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                         var errData = Data()
                         errData.reserveCapacity(512)

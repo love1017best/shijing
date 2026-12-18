@@ -190,7 +190,7 @@ final class RemoteSession {
     /// 会话内部和图片缓存用的底层客户端。视图层不要直接调用它，统一通过 `request` 发起请求。
     func client() throws -> APIClient {
         if hold != nil { throw OfflineHoldError() }
-        return try APIClient(address: mac.address, token: store.token(for: macID))
+        return try APIClient(address: mac.address, token: store.token(for: macID), tlsFingerprint: mac.tlsFingerprint)
     }
 
     /// 视图层发请求统一通过此方法：网络层失败立刻转离线、令牌失效转未配对（`handleRequestError` 不弹提示的那半），
@@ -228,12 +228,12 @@ final class RemoteSession {
         conn.endBackground(disconnect: disconnect)
     }
 
-    /// 外部（小组件回写或用户手动修改地址）更新了这台 Mac 的地址/名称时同步到当前会话。
+    /// 外部（小组件回写或用户手动修改地址）更新了这台 Mac 的地址/名称/证书指纹时同步到当前会话。
     func syncMac(_ updated: SavedMac) {
         guard updated.id == macID else { return }
-        let addrChanged = updated.address != mac.address
+        let endpointChanged = updated.address != mac.address || updated.tlsFingerprint != mac.tlsFingerprint
         mac = updated
-        if addrChanged {
+        if endpointChanged {
             conn.syncAddressChanged()
         }
     }
@@ -276,7 +276,7 @@ final class RemoteSession {
             Task { await refreshRecordsCache() }
         }
         if !wasLive {
-            if !identityChecked, mac.serverID == nil || mac.serviceName == nil {
+            if !identityChecked, mac.serverID == nil || mac.serviceName == nil || mac.tlsFingerprint == nil {
                 Task { await backfillIdentityIfNeeded() }
             }
             Task {
@@ -298,27 +298,37 @@ final class RemoteSession {
         }
     }
 
-    /// 首次连上旧版遗留记录（缺少 serverID 或 serviceName）时，顺带查一次 /api/info 回填身份。
+    /// 首次连上旧版遗留记录（缺少 serverID、serviceName 或 tlsFingerprint）时，顺带查一次 /api/info 回填身份与证书指纹。
+    /// 若原本未启用 TLS 而桌面端已提供证书指纹，回填后立即重建连接切换至 HTTPS + HTTP/2，无需重新配对。
     private func backfillIdentityIfNeeded() async {
         guard !identityChecked else { return }
         identityChecked = true
         guard let info = try? await client().info(timeout: 5), info.app == "拾景" else { return }
         let sid = info.serverId ?? mac.serverID
         let svc = mac.serviceName ?? info.name
-        if let updated = store.update(macID, name: info.name, serverID: sid, serviceName: svc) {
+        let prevFP = mac.tlsFingerprint
+        let nextFP = normalizeTLSFingerprint(info.tlsFp) ?? prevFP
+        if let updated = store.update(macID, name: info.name, serverID: sid, serviceName: svc, tlsFingerprint: nextFP) {
             mac = updated
+        } else if let nextFP {
+            mac.tlsFingerprint = nextFP
+        }
+        if prevFP == nil, mac.tlsFingerprint != nil {
+            conn.syncAddressChanged()
         }
     }
 
-    /// Bonjour 重定位命中后原地更新保存的 Mac 地址与名称，地址有变化时返回 true。
+    /// Bonjour 重定位命中后原地更新保存的 Mac 地址、名称与证书指纹，连接参数有变化时返回 true。
     private func applyRelocated(_ resolved: MacRelocator.ResolvedMac) -> Bool {
-        let addrChanged = resolved.address != mac.address
+        let changed = resolved.address != mac.address
+            || (resolved.tlsFingerprint != nil && resolved.tlsFingerprint != mac.tlsFingerprint)
         if let updated = store.update(
             macID,
             address: resolved.address,
             name: resolved.name,
             serverID: resolved.serverID,
-            serviceName: resolved.serviceName
+            serviceName: resolved.serviceName,
+            tlsFingerprint: resolved.tlsFingerprint
         ) {
             mac = updated
         } else {
@@ -327,8 +337,9 @@ final class RemoteSession {
             mac.name = resolved.name
             mac.serviceName = resolved.serviceName
             if let sid = resolved.serverID { mac.serverID = sid }
+            if let fp = resolved.tlsFingerprint { mac.tlsFingerprint = fp }
         }
-        return addrChanged
+        return changed
     }
 
     /// 令牌失效（401）：切到未配对状态，并立刻停掉事件流和后台图片预取。

@@ -222,29 +222,62 @@ struct WindowMetrics: UIViewRepresentable {
     func updateUIView(_ probe: Probe, context: Context) { probe.onChange = onChange }
 
     final class Probe: UIView {
+        /// 线程安全地保存防抖任务与通知令牌，允许 deinit 在非隔离上下文安全清理。
+        private final class Cleanup: @unchecked Sendable {
+            private let lock = NSLock()
+            private var work: DispatchWorkItem?
+            private var observer: NSObjectProtocol?
+
+            func setWork(_ newWork: DispatchWorkItem?) {
+                lock.lock()
+                let prev = work
+                work = newWork
+                lock.unlock()
+                prev?.cancel()
+            }
+
+            func hasObserver() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return observer != nil
+            }
+
+            func setObserver(_ newObserver: NSObjectProtocol?) {
+                lock.lock()
+                let prev = observer
+                observer = newObserver
+                lock.unlock()
+                if let prev {
+                    NotificationCenter.default.removeObserver(prev)
+                }
+            }
+
+            func clearAll() {
+                setWork(nil)
+                setObserver(nil)
+            }
+        }
+
         var onChange: ((UIEdgeInsets, CGSize, UIInterfaceOrientation) -> Void)?
-        private var delayedWork: DispatchWorkItem?
-        private var activeObserver: NSObjectProtocol?
+        private let cleanup = Cleanup()
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window == nil {
-                delayedWork?.cancel()
-                delayedWork = nil
-                if let activeObserver {
-                    NotificationCenter.default.removeObserver(activeObserver)
-                    self.activeObserver = nil
-                }
+                cleanup.clearAll()
             } else {
-                if activeObserver == nil {
+                if !cleanup.hasObserver() {
                     // 锁屏解锁回到前台后主动复读一次窗口尺寸与安全区，避免锁屏方向不同造成残留旧尺寸
-                    activeObserver = NotificationCenter.default.addObserver(
+                    let obs = NotificationCenter.default.addObserver(
                         forName: UIApplication.didBecomeActiveNotification,
                         object: nil,
                         queue: .main
                     ) { [weak self] _ in
-                        self?.report()
+                        MainActor.assumeIsolated {
+                            self?.report()
+                        }
                     }
+                    cleanup.setObserver(obs)
                 }
                 report()
             }
@@ -253,10 +286,7 @@ struct WindowMetrics: UIViewRepresentable {
         override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); report() }
 
         deinit {
-            delayedWork?.cancel()
-            if let activeObserver {
-                NotificationCenter.default.removeObserver(activeObserver)
-            }
+            cleanup.clearAll()
         }
 
         /// 在下一轮主线程循环里再读窗口：布局进行中读到的可能还是转屏前的大小和安全区。
@@ -265,9 +295,8 @@ struct WindowMetrics: UIViewRepresentable {
         private func report() {
             guard window != nil else { return }
             DispatchQueue.main.async { [weak self] in self?.send() }
-            delayedWork?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.send() }
-            delayedWork = work
+            cleanup.setWork(work)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
         }
 

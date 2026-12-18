@@ -21,6 +21,7 @@ final class ImageStore {
     static let shared = ImageStore()
 
     private final class InflightLoad {
+        let id = UUID()
         let task: Task<PlatformImage?, Never>
         var waiters: Set<UUID> = []
         init(task: Task<PlatformImage?, Never>) {
@@ -166,10 +167,11 @@ final class ImageStore {
         activeLoads = max(0, activeLoads - 1)
     }
 
-    private func removeWaiter(key: String, entry: InflightLoad, waiterID: UUID) {
+    private func removeWaiter(key: String, entryID: UUID, waiterID: UUID) {
+        guard let entry = inflight[key], entry.id == entryID else { return }
         if entry.waiters.remove(waiterID) != nil, entry.waiters.isEmpty {
             entry.task.cancel()
-            if inflight[key] === entry { inflight[key] = nil }
+            inflight[key] = nil
         }
     }
 
@@ -246,15 +248,17 @@ final class ImageStore {
         }
 
         let waiterID = UUID()
+        let entryID = entry.id
+        let loadTask = entry.task
         entry.waiters.insert(waiterID)
         let img = await withTaskCancellationHandler {
-            await entry.task.value
+            await loadTask.value
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.removeWaiter(key: k, entry: entry, waiterID: waiterID)
+                self?.removeWaiter(key: k, entryID: entryID, waiterID: waiterID)
             }
         }
-        removeWaiter(key: k, entry: entry, waiterID: waiterID)
+        removeWaiter(key: k, entryID: entryID, waiterID: waiterID)
         return Task.isCancelled ? nil : img
     }
 

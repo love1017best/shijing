@@ -106,6 +106,8 @@ struct CurrentMac: Codable, Equatable {
     var serverID: String? = nil
     /// Bonjour 服务名（旧记录为 nil）
     var serviceName: String? = nil
+    /// 桌面端自签名 TLS 证书的 SHA-256 指纹（旧记录为 nil）
+    var tlsFingerprint: String? = nil
     var host: String
     var port: Int
     var token: String
@@ -117,7 +119,7 @@ struct CurrentMac: Codable, Equatable {
     /// 小组件缓存用的稳定键：优先按 Mac 的固定 ID，换 IP 或端口不断档；旧记录退回 host:port
     var cacheKey: String { id?.uuidString ?? "\(host):\(port)" }
 
-    func client() throws -> APIClient { try APIClient(address: address, token: token) }
+    func client() throws -> APIClient { try APIClient(address: address, token: token, tlsFingerprint: tlsFingerprint) }
 
     func save(reloadWidgets: Bool = true) {
         guard Self.load() != self, let data = try? JSONEncoder().encode(self) else { return }
@@ -148,10 +150,10 @@ struct CurrentMac: Codable, Equatable {
 /// 手机端离线队列里已标记待处理（删除原图 / 移出 / 不再选）的壁纸文件名集合，按 Mac ID 存入共享钥匙串。
 /// 免费签名没有 App Groups，小组件靠这里在离线和待确认期间同步隐藏这些壁纸，避免继续轮播。
 enum HiddenWalls {
-    struct Storage {
-        var read: (String) -> Data?
-        var write: (Data, String) -> Void
-        var delete: (String) -> Void
+    struct Storage: Sendable {
+        var read: @Sendable (String) -> Data?
+        var write: @Sendable (Data, String) -> Void
+        var delete: @Sendable (String) -> Void
 
         static let keychain = Storage(
             read: { Keychain.data(account: $0) },
@@ -160,7 +162,29 @@ enum HiddenWalls {
         )
     }
 
-    static var storage: Storage = .keychain
+    private final class StorageBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: Storage = .keychain
+
+        func get() -> Storage {
+            lock.lock()
+            defer { lock.unlock() }
+            return current
+        }
+
+        func set(_ newValue: Storage) {
+            lock.lock()
+            current = newValue
+            lock.unlock()
+        }
+    }
+
+    private static let storageBox = StorageBox()
+
+    static var storage: Storage {
+        get { storageBox.get() }
+        set { storageBox.set(newValue) }
+    }
 
     private static func account(_ macKey: String) -> String { "hidden-walls." + macKey }
 

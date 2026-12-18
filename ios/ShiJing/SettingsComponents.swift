@@ -3,7 +3,7 @@ import UIKit
 
 /// 这台设备（iPhone / iPad）：设置页的分类名和「关于」里用它，平板上别写成「手机」。
 enum ThisDevice {
-    static var label: String { "这台 " + UIDevice.current.localizedModel }
+    @MainActor static var label: String { "这台 " + UIDevice.current.localizedModel }
 }
 
 /// 标题旁的问号：标题连问号整行都能点，点一下弹出说明。功能说明都收在这里，列表里只留标题和设置项

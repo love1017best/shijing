@@ -268,6 +268,8 @@ struct ServerInfo: Codable {
     var name: String
     /// 桌面端持久化的唯一标识；旧版桌面端没有这个字段
     var serverId: String?
+    /// 桌面端自签名 TLS 证书的 SHA-256 指纹（64 位小写 hex）；旧版桌面端没有这个字段
+    var tlsFp: String?
     var api: Int
     var version: String
     var paired: Bool
@@ -295,19 +297,34 @@ struct SavedMac: Codable, Identifiable, Hashable {
     var serverID: String? = nil
     /// Bonjour 服务名；旧版桌面端没有 serverID 时靠它兜底重解析
     var serviceName: String? = nil
+    /// 桌面端自签名 TLS 证书的 SHA-256 指纹（64 位小写 hex）；非空时强制走 HTTPS + 指纹钉扎
+    var tlsFingerprint: String? = nil
     var host: String
     var port: Int
 }
 
-struct MacAddress: Hashable {
+struct MacAddress: Hashable, Sendable {
     var host: String
     var port: Int
 
-    var baseURL: URL? {
+    var baseURL: URL? { baseURL(https: false) }
+
+    func baseURL(https: Bool) -> URL? {
         // IPv6 地址要加方括号
         let h = host.contains(":") ? "[\(host)]" : host
-        return URL(string: "http://\(h):\(port)")
+        let scheme = https ? "https" : "http"
+        return URL(string: "\(scheme)://\(h):\(port)")
     }
+}
+
+/// 规范化 TLS 证书 SHA-256 指纹：去掉空白并转小写，必须为 64 位十六进制字符串，否则返回 nil。
+func normalizeTLSFingerprint(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard s.count == 64, s.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else {
+        return nil
+    }
+    return s
 }
 
 extension SavedMac {

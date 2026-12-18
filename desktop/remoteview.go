@@ -135,6 +135,9 @@ func (a *app) openQRPair() {
 	}
 	p := a.remote.startPair("iPhone", "", true)
 	a.qrURL = fmt.Sprintf("shijing://pair?h=%s&p=%d&c=%s", ips[0], port, p.code)
+	if fp := a.remote.tlsFingerprint(); fp != "" {
+		a.qrURL += "&fp=" + fp
+	}
 	img, err := qrcode.New(a.qrURL, qrcode.Medium)
 	if err != nil {
 		a.toast = "生成二维码失败：" + err.Error()

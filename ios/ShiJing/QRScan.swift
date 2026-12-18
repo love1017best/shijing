@@ -59,8 +59,8 @@ struct QRScanView: View {
         }
     }
 
-    /// 从二维码里取出地址和配对码。
-    static func parse(_ text: String) -> (address: MacAddress, code: String)? {
+    /// 从二维码里取出地址、配对码和可选的 TLS 证书指纹。
+    static func parse(_ text: String) -> (address: MacAddress, code: String, tlsFingerprint: String?)? {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "shijing", url.host() == "pair",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -70,7 +70,8 @@ struct QRScanView: View {
         guard let host = value("h"), !host.isEmpty,
               let portText = value("p"), let port = Int(portText), port > 0,
               let code = value("c"), code.count == 6 else { return nil }
-        return (MacAddress(host: host, port: port), code)
+        let fp = normalizeTLSFingerprint(value("fp"))
+        return (MacAddress(host: host, port: port), code, fp)
     }
 
     private func pair(_ text: String) async {
@@ -82,9 +83,16 @@ struct QRScanView: View {
         busy = true
         defer { busy = false }
         do {
-            let r = try await APIClient(address: target.address, token: nil)
+            let r = try await APIClient(address: target.address, token: nil, tlsFingerprint: target.tlsFingerprint)
                 .pairFinish(code: target.code, device: PairView.defaultDeviceName, id: PairView.deviceID)
-            store.add(name: r.name, serverID: r.serverId, serviceName: r.name, address: target.address, token: r.token)
+            store.add(
+                name: r.name,
+                serverID: r.serverId,
+                serviceName: r.name,
+                address: target.address,
+                token: r.token,
+                tlsFingerprint: r.tlsFp ?? target.tlsFingerprint
+            )
             dismiss()
         } catch APIError.server(_, let msg) {
             error = msg
@@ -95,7 +103,7 @@ struct QRScanView: View {
 }
 
 #if os(iOS)
-import AVFoundation
+@preconcurrency import AVFoundation
 import UIKit
 
 /// 相机取景 + 二维码识别。扫到第一个二维码就停住，交给外面去配对。
@@ -111,10 +119,27 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: ScannerController, context: Context) {}
 }
 
+/// 将 AVCaptureSession 的启停封装在专用串行队列里，便于 deinit 与主线程安全调用。
+private final class CaptureRunner: @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "com.love1017best.shijing.qr.session")
+
+    func start() {
+        queue.async { [session] in
+            if !session.isRunning { session.startRunning() }
+        }
+    }
+
+    func stop() {
+        queue.async { [session] in
+            if session.isRunning { session.stopRunning() }
+        }
+    }
+}
+
 private final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onCode: ((String) -> Void)?
-    private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.love1017best.shijing.qr.session")
+    private let runner = CaptureRunner()
     private var preview: AVCaptureVideoPreviewLayer?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservation: NSKeyValueObservation?
@@ -128,7 +153,7 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
             start()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
-                DispatchQueue.main.async {
+                Task { @MainActor [weak self] in
                     guard let self, self.viewIfLoaded?.window != nil else { return }
                     if ok { self.start() } else { self.showDenied() }
                 }
@@ -140,23 +165,12 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopSessionAsync()
+        runner.stop()
     }
 
     deinit {
         rotationObservation?.invalidate()
-        let s = session
-        let q = sessionQueue
-        q.async {
-            if s.isRunning { s.stopRunning() }
-        }
-    }
-
-    private func stopSessionAsync() {
-        let s = session
-        sessionQueue.async {
-            if s.isRunning { s.stopRunning() }
-        }
+        runner.stop()
     }
 
     override func viewDidLayoutSubviews() {
@@ -173,6 +187,7 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
     }
 
     private func start() {
+        let session = runner.session
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
@@ -201,16 +216,13 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         applyPreviewRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
         rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, change in
             guard let angle = change.newValue else { return }
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 self?.applyPreviewRotation(angle)
             }
         }
 
         // startRunning 会等相机准备好，放在专用串行队列上启停，避免快开快关时与 stopRunning 竞态
-        let s = session
-        sessionQueue.async {
-            if !s.isRunning { s.startRunning() }
-        }
+        runner.start()
     }
 
     private func showDenied(camera: Bool = true) {
@@ -231,13 +243,16 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         ])
     }
 
-    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
-        guard !fired,
-              let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+    nonisolated func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        guard let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               let text = obj.stringValue else { return }
-        fired = true
-        stopSessionAsync()
-        onCode?(text)
+        // 第 197 行已显式将 delegate 队列绑定为 .main
+        MainActor.assumeIsolated {
+            guard !fired else { return }
+            fired = true
+            runner.stop()
+            onCode?(text)
+        }
     }
 }
 #else

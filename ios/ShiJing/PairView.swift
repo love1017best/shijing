@@ -6,6 +6,7 @@ struct PairTarget: Identifiable {
     var name: String
     var serverID: String?
     var serviceName: String?
+    var tlsFingerprint: String? = nil
     var endpoint: NWEndpoint?
     var address: MacAddress?
     var id: String { serverID ?? serviceName ?? address.map { "\($0.host):\($0.port)" } ?? name }
@@ -131,7 +132,8 @@ struct PairView: View {
         error = nil
         do {
             let addr = try await resolveAddress()
-            try await APIClient(address: addr, token: nil).pairStart(device: device.trimmingCharacters(in: .whitespaces), id: Self.deviceID)
+            try await APIClient(address: addr, token: nil, tlsFingerprint: target.tlsFingerprint)
+                .pairStart(device: device.trimmingCharacters(in: .whitespaces), id: Self.deviceID)
             requested = true
             code = ""
             codeFocused = true
@@ -146,14 +148,16 @@ struct PairView: View {
         defer { working = false }
         error = nil
         do {
-            let r = try await APIClient(address: addr, token: nil).pairFinish(code: code, id: Self.deviceID)
+            let r = try await APIClient(address: addr, token: nil, tlsFingerprint: target.tlsFingerprint)
+                .pairFinish(code: code, id: Self.deviceID)
             Self.rememberDeviceName(device)
             store.add(
                 name: r.name,
                 serverID: r.serverId ?? target.serverID,
                 serviceName: target.serviceName ?? r.name,
                 address: addr,
-                token: r.token
+                token: r.token,
+                tlsFingerprint: r.tlsFp ?? target.tlsFingerprint
             )
             dismiss()
         } catch APIError.server(let status, let msg) {

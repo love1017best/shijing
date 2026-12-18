@@ -257,11 +257,18 @@ final class RemoteSessionTests: XCTestCase {
     }
 
     func testHiddenWallsSyncAndSnapshotRestoreFilterQueuedDeletes() {
-        var memStore: [String: Data] = [:]
+        final class MemoryBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var dict: [String: Data] = [:]
+            func read(_ key: String) -> Data? { lock.lock(); defer { lock.unlock() }; return dict[key] }
+            func write(_ data: Data, _ key: String) { lock.lock(); dict[key] = data; lock.unlock() }
+            func delete(_ key: String) { lock.lock(); dict.removeValue(forKey: key); lock.unlock() }
+        }
+        let memStore = MemoryBox()
         HiddenWalls.storage = HiddenWalls.Storage(
-            read: { memStore[$0] },
-            write: { memStore[$1] = $0 },
-            delete: { memStore.removeValue(forKey: $0) }
+            read: { memStore.read($0) },
+            write: { memStore.write($0, $1) },
+            delete: { memStore.delete($0) }
         )
         defer { HiddenWalls.storage = .keychain }
 

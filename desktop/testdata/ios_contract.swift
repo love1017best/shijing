@@ -154,20 +154,34 @@ private func runLiveMode() async throws {
     let addr = MacAddress(host: host, port: port)
     let guest = try APIClient(address: addr, token: nil)
 
-    // 1. 未配对 /api/info 与 401 鉴权（常规接口 + SSE）
+    // 1. 未配对 /api/info（明文兼容模式）与 401 鉴权（常规接口 + SSE）
     let guestInfo = try await guest.info()
+    let tlsFP = try unwrap(normalizeTLSFingerprint(guestInfo.tlsFp), "未配对 info 缺少有效 tls_fp: \(guestInfo)")
     try check(guestInfo.app == "拾景" && guestInfo.name == "测试 Mac" && guestInfo.api == 1 && !guestInfo.paired && !(guestInfo.serverId ?? "").isEmpty, "未配对 info 异常: \(guestInfo)")
     try await expectUnauthorized("GET /api/state") { _ = try await guest.state() }
     try await expectUnauthorized("GET /api/events") {
         for try await _ in guest.events() { break }
     }
 
-    // 2. 扫码配对完成 + 新设备发起配对请求
-    let paired = try await guest.pairFinish(code: qrCode, device: "契约测试 iPhone", id: "contract-ios-1")
-    try check(!paired.token.isEmpty && paired.name == "测试 Mac" && paired.serverId == guestInfo.serverId, "pairFinish 返回异常: \(paired)")
-    try await guest.pairStart(device: "第二台 iPhone", id: "contract-ios-2")
+    // 1.5 TLS 证书指纹钉扎校验：错误指纹必须明确拒绝，绝不降级明文
+    let wrongFP = String(repeating: tlsFP.hasPrefix("0") ? "1" : "0", count: 64)
+    let badTLSClient = try APIClient(address: addr, token: nil, tlsFingerprint: wrongFP)
+    do {
+        _ = try await badTLSClient.info()
+        throw ContractFailure(message: "错误 TLS 指纹却连接成功，证书钉扎未生效")
+    } catch APIError.tlsFingerprintMismatch {
+        // 符合预期
+    }
 
-    let client = try APIClient(address: addr, token: paired.token)
+    // 2. 使用正确 TLS 指纹（HTTPS + HTTP/2）完成扫码配对 + 新设备发起配对请求
+    let tlsGuest = try APIClient(address: addr, token: nil, tlsFingerprint: tlsFP)
+    let paired = try await tlsGuest.pairFinish(code: qrCode, device: "契约测试 iPhone", id: "contract-ios-1")
+    try check(!paired.token.isEmpty && paired.name == "测试 Mac" && paired.serverId == guestInfo.serverId && paired.tlsFp == tlsFP, "pairFinish 返回异常: \(paired)")
+    try await tlsGuest.pairStart(device: "第二台 iPhone", id: "contract-ios-2")
+
+    // 后续全量接口、图片下载、原图下载、SSE 均通过 HTTPS + 指纹钉扎执行
+    let client = try APIClient(address: addr, token: paired.token, tlsFingerprint: tlsFP)
+    try check(client.base.scheme == "https", "启用指纹后 base URL 应为 https")
 
     // 3. 已配对 /api/info 与 /api/state
     let authedInfo = try await client.info()

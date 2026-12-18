@@ -394,4 +394,42 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertFalse(ipadLandscape.compactSideBySide)
         XCTAssertFalse(ipadLandscape.hideStatusBarInLandscape)
     }
+
+    func testTLSFingerprintNormalizationAndQRParse() throws {
+        let validUpper = String(repeating: "A1", count: 32)
+        let validLower = validUpper.lowercased()
+        XCTAssertEqual(normalizeTLSFingerprint("  \(validUpper)\n"), validLower)
+        XCTAssertNil(normalizeTLSFingerprint(nil))
+        XCTAssertNil(normalizeTLSFingerprint(""))
+        XCTAssertNil(normalizeTLSFingerprint("short"))
+        XCTAssertNil(normalizeTLSFingerprint(String(repeating: "g", count: 64)))
+
+        // 旧版二维码不含 fp，解析后 tlsFingerprint 为 nil
+        let legacy = try XCTUnwrap(QRScanView.parse("shijing://pair?h=192.168.1.20&p=52819&c=123456"))
+        XCTAssertEqual(legacy.address, MacAddress(host: "192.168.1.20", port: 52819))
+        XCTAssertEqual(legacy.code, "123456")
+        XCTAssertNil(legacy.tlsFingerprint)
+
+        // 新版二维码含合法 fp，自动规范化为小写 64 位 hex
+        let modern = try XCTUnwrap(QRScanView.parse("shijing://pair?h=192.168.1.20&p=52819&c=654321&fp=\(validUpper)"))
+        XCTAssertEqual(modern.tlsFingerprint, validLower)
+
+        // 非法 fp 被忽略（退回 nil），不阻断二维码解析
+        let badFP = try XCTUnwrap(QRScanView.parse("shijing://pair?h=192.168.1.20&p=52819&c=654321&fp=not-hex"))
+        XCTAssertNil(badFP.tlsFingerprint)
+
+        // MacAddress 根据是否走 HTTPS 切换协议
+        let addr = MacAddress(host: "192.168.1.20", port: 52819)
+        XCTAssertEqual(addr.baseURL(https: false)?.absoluteString, "http://192.168.1.20:52819")
+        XCTAssertEqual(addr.baseURL(https: true)?.absoluteString, "https://192.168.1.20:52819")
+
+        // SavedMac / CurrentMac 兼容旧 JSON（缺少 tlsFingerprint 字段）
+        let oldSavedJSON = Data(#"{"id":"00000000-0000-0000-0000-000000000001","name":"旧 Mac","host":"10.0.0.2","port":52819}"#.utf8)
+        let decodedSaved = try JSONDecoder().decode(SavedMac.self, from: oldSavedJSON)
+        XCTAssertNil(decodedSaved.tlsFingerprint)
+
+        let oldCurrentJSON = Data(#"{"name":"旧 Mac","host":"10.0.0.2","port":52819,"token":"tok"}"#.utf8)
+        let decodedCurrent = try JSONDecoder().decode(CurrentMac.self, from: oldCurrentJSON)
+        XCTAssertNil(decodedCurrent.tlsFingerprint)
+    }
 }

@@ -266,7 +266,7 @@ private struct EditMacAddressView: View {
         }
         let addr = MacAddress(host: cleanHost, port: portNum)
         do {
-            let info = try await APIClient(address: addr, token: nil).info()
+            let info = try await APIClient(address: addr, token: nil, tlsFingerprint: mac.tlsFingerprint).info()
             guard info.app == "拾景" else {
                 error = "这个地址上不是拾景。"
                 return
@@ -282,7 +282,8 @@ private struct EditMacAddressView: View {
                 address: addr,
                 name: info.name,
                 serverID: info.serverId ?? mac.serverID,
-                serviceName: mac.serviceName ?? info.name
+                serviceName: mac.serviceName ?? info.name,
+                tlsFingerprint: normalizeTLSFingerprint(info.tlsFp) ?? mac.tlsFingerprint
             )
             dismiss()
         } catch {
@@ -378,6 +379,7 @@ struct NearbySection: View {
                         name: found.name,
                         serverID: found.serverID,
                         serviceName: found.name,
+                        tlsFingerprint: found.tlsFingerprint,
                         endpoint: found.endpoint
                     )
                 } label: {
@@ -454,7 +456,13 @@ struct ManualAddView: View {
                 error = "这个地址上不是拾景。"
                 return
             }
-            onNext(PairTarget(name: info.name, serverID: info.serverId, serviceName: info.name, address: addr))
+            onNext(PairTarget(
+                name: info.name,
+                serverID: info.serverId,
+                serviceName: info.name,
+                tlsFingerprint: normalizeTLSFingerprint(info.tlsFp),
+                address: addr
+            ))
         } catch {
             self.error = RemoteSession.describe(error)
         }

@@ -266,9 +266,13 @@ func (rs *remoteServer) handlePairFinish(w http.ResponseWriter, r *http.Request)
 	rs.pair = nil
 	rs.mu.Unlock()
 	rs.a.update(func() { rs.a.toast = fmt.Sprintf("已和「%s」配对", name) })
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"token":     tok,
 		"name":      rs.host,
 		"server_id": rs.serverID,
-	})
+	}
+	if fp := rs.tlsFingerprint(); fp != "" {
+		resp["tls_fp"] = fp
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

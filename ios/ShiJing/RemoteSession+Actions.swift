@@ -18,7 +18,7 @@ extension RemoteSession {
     // MARK: 设置、撤销
 
     /// 改常用设置：只传要改的字段。失败时弹提示，界面回到电脑上的值。
-    func updateSettings(_ changes: [String: Any]) async {
+    func updateSettings(_ changes: [String: any Sendable]) async {
         guard !isBlockingInteraction else { return }
         #if DEBUG
         if Self.demoMode != nil, var set = state?.settings { // 演示模式：只改本地
@@ -190,8 +190,11 @@ extension RemoteSession {
         saving = w.name
         defer { saving = nil }
         do {
-            try await PhotoLibrarySaver.saveOriginal(name: w.name, cachedURL: cached) {
-                try await self.client().downloadOriginal(w.name)
+            let api = cached == nil ? try client() : nil
+            let wallName = w.name
+            try await PhotoLibrarySaver.saveOriginal(name: wallName, cachedURL: cached) {
+                guard let api else { throw APIError.badResponse }
+                return try await api.downloadOriginal(wallName)
             }
             showNotice("已存到相册")
         } catch let e as PhotoLibrarySaver.SaveError {

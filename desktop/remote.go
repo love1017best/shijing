@@ -14,6 +14,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,7 @@ type remoteServer struct {
 	file     string // remote_devices.json
 	host     string // 广播和显示用的电脑名
 	serverID string // 持久化的本机唯一标识：电脑换 IP 或改名后手机仍能认出同一台 Mac
+	tls      *remoteTLS
 	// advertise 广播 Bonjour 服务，返回停止函数；为 nil 时不广播（测试）。
 	advertise func(name string, port int, txt []string) (stop func())
 	listen    func() (net.Listener, error)
@@ -93,9 +95,15 @@ type remoteServer struct {
 }
 
 func newRemoteServer(a *app, file string) *remoteServer {
+	dir := filepath.Dir(file)
+	rt, err := loadOrCreateRemoteTLS(dir)
+	if err != nil && a != nil {
+		a.diagf("REMOTE", "初始化 TLS 证书失败，将仅使用 HTTP: %v", err)
+	}
 	rs := &remoteServer{
 		a: a, file: file, host: "Mac",
-		serverID:      loadOrCreateServerID(filepath.Dir(file)),
+		serverID:      loadOrCreateServerID(dir),
+		tls:           rt,
 		online:        map[string]int{},
 		pairStarts:    map[string][]time.Time{},
 		pairLockUntil: map[string]time.Time{},
@@ -182,13 +190,27 @@ func (rs *remoteServer) start() {
 	}
 	rs.listenErr = ""
 	rs.port = ln.Addr().(*net.TCPAddr).Port
-	rs.a.diagf("REMOTE", "遥控服务已启动 port=%d", rs.port)
-	rs.srv = &http.Server{Handler: rs.handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func(srv *http.Server) {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	rs.a.diagf("REMOTE", "遥控服务已启动 port=%d tls=%v", rs.port, rs.tls != nil)
+	var serveLn net.Listener = ln
+	var tlsCfg *tls.Config
+	if rs.tls != nil {
+		tlsCfg = rs.tls.serverConfig()
+		serveLn = newDualListener(ln, tlsCfg)
+	}
+	var protos http.Protocols
+	protos.SetHTTP1(true)
+	protos.SetHTTP2(true)
+	rs.srv = &http.Server{
+		Handler:           rs.handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         tlsCfg,
+		Protocols:         &protos,
+	}
+	go func(srv *http.Server, l net.Listener) {
+		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 			rs.a.diagf("REMOTE", "HTTP 服务异常退出: %v", err)
 		}
-	}(rs.srv)
+	}(rs.srv, serveLn)
 	if rs.advertise != nil {
 		txt := []string{
 			fmt.Sprintf("api=%d", remoteAPIVer),
@@ -196,6 +218,9 @@ func (rs *remoteServer) start() {
 		}
 		if rs.serverID != "" {
 			txt = append(txt, "id="+rs.serverID)
+		}
+		if fp := rs.tlsFingerprint(); fp != "" {
+			txt = append(txt, "fp="+fp)
 		}
 		rs.stopAd = rs.advertise(rs.host, rs.port, txt)
 	}
@@ -456,16 +481,27 @@ func (rs *remoteServer) authed(h func(w http.ResponseWriter, r *http.Request, de
 	}
 }
 
+func (rs *remoteServer) tlsFingerprint() string {
+	if rs == nil || rs.tls == nil {
+		return ""
+	}
+	return rs.tls.fingerprint
+}
+
 // handleInfo 不需要令牌：手机连上后先看看是不是拾景、是不是同一台 Mac、令牌还有没有效。
 func (rs *remoteServer) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"app":       "拾景",
 		"name":      rs.host,
 		"server_id": rs.serverID,
 		"api":       remoteAPIVer,
 		"version":   rs.a.version,
 		"paired":    rs.deviceFor(r) != "",
-	})
+	}
+	if fp := rs.tlsFingerprint(); fp != "" {
+		resp["tls_fp"] = fp
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (rs *remoteServer) handleState(w http.ResponseWriter, r *http.Request, _ string) {

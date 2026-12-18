@@ -8,6 +8,7 @@ final class Discovery {
     struct Found: Identifiable, Hashable {
         var name: String
         var serverID: String?
+        var tlsFingerprint: String?
         var endpoint: NWEndpoint
         var id: String { serverID ?? name }
     }
@@ -49,10 +50,12 @@ final class Discovery {
             let list = results.compactMap { r -> Found? in
                 guard case let .service(name, _, _, _) = r.endpoint else { return nil }
                 var sid: String?
-                if case let .bonjour(txt) = r.metadata, let id = txt["id"], !id.isEmpty {
-                    sid = id
+                var fp: String?
+                if case let .bonjour(txt) = r.metadata {
+                    if let id = txt["id"], !id.isEmpty { sid = id }
+                    fp = normalizeTLSFingerprint(txt["fp"])
                 }
-                return Found(name: name, serverID: sid, endpoint: r.endpoint)
+                return Found(name: name, serverID: sid, tlsFingerprint: fp, endpoint: r.endpoint)
             }.sorted { $0.name < $1.name }
             // 结果没变（Bonjour 会反复报告同样的服务）就不要刷新界面：列表一动，
             // 从列表里弹出的扫码 / 配对弹层会被一起重建、自己关掉

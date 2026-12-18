@@ -19,7 +19,7 @@ final class OfflineStore {
 
     /// 记录页（运行日志、删除记录、不再选）的一份缓存，`at` 是同步的时间。
     /// 壁纸和状态随每次推送更新，记录只在连接时获取，所以单独存储并记录同步时间。
-    struct Cached<T: Codable>: Codable {
+    struct Cached<T: Codable & Sendable>: Codable, Sendable {
         var value: T
         var at: Date
     }
@@ -30,7 +30,7 @@ final class OfflineStore {
 
     /// 写盘都排在这一条串行队列上：编码一整份壁纸列表 + 状态要几毫秒，不该占主线程
     /// （每 5 秒就要写一次）；串行是为了保证先排的写完再写后一份，别让旧快照盖掉新的。
-    private static let writeQueue = DispatchQueue(label: "com.love1017best.shijing.offline-write", qos: .utility)
+    private nonisolated static let writeQueue = DispatchQueue(label: "com.love1017best.shijing.offline-write", qos: .utility)
 
     private init() {
         let d = AppSupport.path("offline")
@@ -82,7 +82,7 @@ final class OfflineStore {
         dir?.appending(path: "records-\(id)-\(kind).json", directoryHint: .notDirectory)
     }
 
-    func saveRecord<T: Codable>(_ id: String, _ kind: RecordsKind, _ value: T, at: Date = Date()) {
+    func saveRecord<T: Codable & Sendable>(_ id: String, _ kind: RecordsKind, _ value: T, at: Date = Date()) {
         guard let f = recordFile(id, kind.rawValue) else { return }
         let cached = Cached(value: value, at: at)
         Self.writeQueue.async {

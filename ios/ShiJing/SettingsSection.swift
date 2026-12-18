@@ -546,7 +546,7 @@ struct SettingsPage: View {
 
     /// 离开设置页时把仍在防抖等待中的张数或分辨率草稿立即发出，避免切页静默丢弃修改。
     private func flushPendingEdits() {
-        var patch: [String: Any] = [:]
+        var patch: [String: any Sendable] = [:]
         if countTask != nil, let n = draftCount {
             patch["sample_count"] = n
         }

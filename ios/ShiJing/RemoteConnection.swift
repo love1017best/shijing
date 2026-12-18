@@ -354,6 +354,7 @@ final class RemoteConnection {
         guard let resolved = await MacRelocator.locate(
             serverID: mac.serverID,
             serviceName: mac.serviceName,
+            tlsFingerprint: mac.tlsFingerprint,
             timeout: 3.5
         ) else {
             return false

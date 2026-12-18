@@ -48,11 +48,19 @@ final class MacStore {
 
     /// 配对成功：同一台 Mac（同一 serverID、同一服务名或同一地址）重新配对时替换旧的那条，保留本地 ID 与缓存。
     @discardableResult
-    func add(name: String, serverID: String? = nil, serviceName: String?, address: MacAddress, token: String) -> SavedMac {
+    func add(
+        name: String,
+        serverID: String? = nil,
+        serviceName: String?,
+        address: MacAddress,
+        token: String,
+        tlsFingerprint: String? = nil
+    ) -> SavedMac {
         let cleanSID = serverID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let sid = (cleanSID?.isEmpty == false) ? cleanSID : nil
         let cleanSvc = serviceName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let svc = (cleanSvc?.isEmpty == false) ? cleanSvc : (name.isEmpty ? nil : name)
+        let fp = normalizeTLSFingerprint(tlsFingerprint)
 
         let old = macs.first {
             (sid != nil && $0.serverID == sid)
@@ -63,6 +71,7 @@ final class MacStore {
             name: name,
             serverID: sid ?? old?.serverID,
             serviceName: svc ?? old?.serviceName,
+            tlsFingerprint: fp,
             host: address.host,
             port: address.port
         )
@@ -86,7 +95,8 @@ final class MacStore {
         address: MacAddress? = nil,
         name: String? = nil,
         serverID: String? = nil,
-        serviceName: String? = nil
+        serviceName: String? = nil,
+        tlsFingerprint: String? = nil
     ) -> SavedMac? {
         guard let i = macs.firstIndex(where: { $0.id == id }) else { return nil }
         var changed = false
@@ -105,6 +115,10 @@ final class MacStore {
         }
         if let serviceName, !serviceName.isEmpty, macs[i].serviceName != serviceName {
             macs[i].serviceName = serviceName
+            changed = true
+        }
+        if let fp = normalizeTLSFingerprint(tlsFingerprint), macs[i].tlsFingerprint != fp {
+            macs[i].tlsFingerprint = fp
             changed = true
         }
         if changed {
@@ -140,6 +154,10 @@ final class MacStore {
         }
         if let svc = cur.serviceName, !svc.isEmpty, macs[i].serviceName != svc {
             macs[i].serviceName = svc
+            changed = true
+        }
+        if let fp = normalizeTLSFingerprint(cur.tlsFingerprint), macs[i].tlsFingerprint != fp {
+            macs[i].tlsFingerprint = fp
             changed = true
         }
         if changed, let data = try? JSONEncoder().encode(macs) {
@@ -183,6 +201,7 @@ final class MacStore {
             name: mac.name,
             serverID: mac.serverID,
             serviceName: mac.serviceName,
+            tlsFingerprint: mac.tlsFingerprint,
             host: mac.host,
             port: mac.port,
             token: token
