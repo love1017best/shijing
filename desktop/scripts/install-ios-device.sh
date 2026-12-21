@@ -87,6 +87,8 @@ JSON=$(mktemp -t shijing-devices) || exit 0
 xcrun devicectl list devices --json-output "$JSON" >/dev/null 2>&1 || { echo "iOS：列不出设备，跳过"; exit 0; }
 # 真机（不是模拟器）、iPhone 或 iPad、配对过的；每行「udid<TAB>名字」。
 # 不能看 tunnelState：没在装东西时真机一直是 disconnected（要用时才建隧道），按它过滤会把连着的设备全跳过（踩过）。
+# Xcode 27.3+ 上部分真机（如 iPhone19,4）的 devicectl JSON 会省略 reality 字段，模拟器会显式标为 simulated（且 transportType 为 sameMachine），
+# 因此允许 reality 为 physical 或缺省，仅排除非真机值。
 DEVICES=$(python3 -c '
 import json, sys
 for d in json.load(open(sys.argv[1]))["result"]["devices"]:
@@ -94,7 +96,7 @@ for d in json.load(open(sys.argv[1]))["result"]["devices"]:
     name = d["deviceProperties"].get("name", hw["udid"])
     if sys.argv[2].lower() not in name.lower():
         continue
-    if hw.get("reality") != "physical" or hw.get("deviceType") not in ("iPhone", "iPad"):
+    if hw.get("reality") not in (None, "physical") or hw.get("deviceType") not in ("iPhone", "iPad"):
         continue
     if conn.get("pairingState") != "paired" or conn.get("transportType") not in ("wired", "localNetwork"):
         continue
