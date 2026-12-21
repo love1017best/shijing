@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -111,4 +112,94 @@ func TestRemoteDualProtocolHTTPSAndHTTP2(t *testing.T) {
 		t.Fatalf("存在慢连接时正常 HTTPS 请求被阻塞: %v", err)
 	}
 	_ = resp2.Body.Close()
+}
+
+// TestRemoteHTTP2SSEKeepAliveDoesNotTimeout 验证 HTTP/2 下的 SSE 长连接在写超时小于保活间隔时不会被服务端流级写超时掐断。
+func TestRemoteHTTP2SSEKeepAliveDoesNotTimeout(t *testing.T) {
+	h := newRemoteHarness(t)
+	h.remote.mu.Lock()
+	h.remote.sseWriteTimeout = 100 * time.Millisecond
+	h.remote.sseKeepAlive = 260 * time.Millisecond
+	h.remote.mu.Unlock()
+
+	token := h.pair(t, "测试机")
+	fp := h.remote.tlsFingerprint()
+	httpsClient := &http.Client{
+		Transport: &http.Transport{
+			ForceAttemptHTTP2: true,
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+				VerifyConnection: func(cs tls.ConnectionState) error {
+					if len(cs.PeerCertificates) == 0 {
+						return errors.New("missing peer cert")
+					}
+					if got := certFingerprintSHA256(cs.PeerCertificates[0].Raw); got != fp {
+						return fmt.Errorf("fingerprint mismatch: %s != %s", got, fp)
+					}
+					return nil
+				},
+			},
+		},
+	}
+	httpsBase := strings.Replace(h.base, "http://", "https://", 1)
+	req, err := http.NewRequest("GET", httpsBase+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := httpsClient.Do(req)
+	if err != nil {
+		t.Fatalf("HTTPS /api/events 连接失败: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("HTTPS /api/events 状态码 = %d", resp.StatusCode)
+	}
+	if resp.Proto != "HTTP/2.0" {
+		t.Fatalf("HTTPS /api/events 未协商 HTTP/2，实际协议 = %s", resp.Proto)
+	}
+
+	lines := make(chan string, 16)
+	readErr := make(chan error, 1)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if txt := sc.Text(); txt != "" {
+				lines <- txt
+			}
+		}
+		readErr <- sc.Err()
+	}()
+
+	waitLine := func(prefix, desc string) string {
+		t.Helper()
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case line := <-lines:
+				if strings.HasPrefix(line, prefix) {
+					return line
+				}
+			case err := <-readErr:
+				t.Fatalf("等待%s时 SSE 连接意外断开: err=%v", desc, err)
+			case <-timer.C:
+				t.Fatalf("等待%s超时", desc)
+			}
+		}
+	}
+
+	// 1. 首帧状态
+	waitLine("data: ", "首帧状态")
+	// 2. 跨过 sseWriteTimeout(100ms) 收到保活心跳，再跨过一次收到第二次心跳
+	waitLine(": ping", "第 1 次保活心跳")
+	waitLine(": ping", "第 2 次保活心跳")
+	// 3. 随后主动推一次新状态，仍应在同一条 HTTP/2 流上正常送达
+	h.remote.publish([]byte(`{"version":"next"}`))
+	got := waitLine("data: ", "后续状态更新")
+	if !strings.Contains(got, `"next"`) {
+		t.Fatalf("未收到预期的后续状态帧: %q", got)
+	}
+	_ = resp.Body.Close()
+	httpsClient.CloseIdleConnections()
 }

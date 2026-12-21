@@ -91,8 +91,10 @@ type remoteServer struct {
 	imgFlightsMu  sync.Mutex
 	imgFlights    map[string]*imgFlight
 	imageCache    *remoteImageLRU // 2732w 大图有界内存缓存，供多设备复用、换批自动失效
-	mainTimeout   time.Duration   // onMain 等待主线程的超时（默认 mainThreadMax，测试可缩短）
-	deletionsMu   sync.Mutex
+	mainTimeout     time.Duration   // onMain 等待主线程的超时（默认 mainThreadMax，测试可缩短）
+	sseKeepAlive    time.Duration   // SSE 保活间隔（默认 sseKeepAlive，测试可缩短）
+	sseWriteTimeout time.Duration   // SSE 单帧写超时（默认 sseWriteTimeout，测试可缩短）
+	deletionsMu     sync.Mutex
 	deletionsETag string
 	deletionsBody []byte
 }
@@ -626,7 +628,15 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 	rs.mu.Lock()
 	rs.subs[ch] = struct{}{}
 	rs.online[key]++
+	keepAlive := rs.sseKeepAlive
+	writeTimeout := rs.sseWriteTimeout
 	rs.mu.Unlock()
+	if keepAlive <= 0 {
+		keepAlive = sseKeepAlive
+	}
+	if writeTimeout <= 0 {
+		writeTimeout = sseWriteTimeout
+	}
 	rs.redraw()
 	defer func() {
 		rs.mu.Lock()
@@ -639,13 +649,14 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 	}()
 
 	rc := http.NewResponseController(w)
-	send := func() bool {
+	writeFrame := func(format string, args ...any) bool {
 		if !rs.hasDeviceKey(key) { // 在电脑上取消了配对
 			return false
 		}
-		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
-		_, err := fmt.Fprintf(w, "data: %s\n\n", rs.snapshot())
-		if err != nil {
+		// HTTP/2 的 SetWriteDeadline 会挂流级定时器；每次写完必须清零，否则空闲到点会被服务端主动掐断。
+		_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+		defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+		if _, err := fmt.Fprintf(w, format, args...); err != nil {
 			return false
 		}
 		if err := rc.Flush(); err != nil {
@@ -653,28 +664,21 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 		}
 		return true
 	}
-	if !send() {
+	if !writeFrame("data: %s\n\n", rs.snapshot()) {
 		return
 	}
-	keep := time.NewTicker(sseKeepAlive)
+	keep := time.NewTicker(keepAlive)
 	defer keep.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-ch:
-			if !send() {
+			if !writeFrame("data: %s\n\n", rs.snapshot()) {
 				return
 			}
 		case <-keep.C:
-			if !rs.hasDeviceKey(key) {
-				return
-			}
-			_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-				return
-			}
-			if err := rc.Flush(); err != nil {
+			if !writeFrame(": ping\n\n") {
 				return
 			}
 		}
