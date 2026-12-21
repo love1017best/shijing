@@ -193,6 +193,23 @@ enum AppVersion {
 /// 系统分组列表自带的内容留白（窄屏时不额外加，保持原样）。
 private let baseInset: CGFloat = 20
 
+enum ContentWidthCapLayout {
+    /// 计算带最大内容宽度上限的水平 `contentMargins`：
+    /// 显式给 `List` 设置 `.contentMargins(.leading/.trailing, ..., for: .scrollContent)` 时，
+    /// SwiftUI 不会自动叠加列表自身的横向安全区（例如 iPhone Duo 外屏竖屏右侧 84pt 的浮动标签栏与状态栏），
+    /// 直接挂在 `NavigationStack` 下的列表（概览、图库目录、待删除原图、待处理操作、配对首页）会因此把卡片延伸进安全区；
+    /// 把 `GeometryReader` 读到的左右安全区加回边距后，无论列表位于 `TabView(.page)` 内（安全区为 0）还是直接位于 `NavigationStack` 下都能严丝合缝。
+    static func horizontalMargins(
+        width: CGFloat,
+        cap: CGFloat,
+        safeLeading: CGFloat = 0,
+        safeTrailing: CGFloat = 0
+    ) -> (leading: CGFloat, trailing: CGFloat) {
+        let pad = max(baseInset, (width - cap) / 2)
+        return (pad + max(0, safeLeading), pad + max(0, safeTrailing))
+    }
+}
+
 extension View {
     /// 内容最宽 `cap`、居中；比 `cap` 窄时铺满，系统列表自带的留白照旧。
     /// **收窄的是内容，不是列表本身**：列表保持全宽，滚动条才落在列表右边（和系统设置一样）。
@@ -202,10 +219,15 @@ extension View {
     /// 不会因为外层宽度变化就重建，状态量到的是 0（v0.3.157 踩过）。
     func contentWidthCap(max cap: CGFloat) -> some View {
         GeometryReader { g in
-            let pad = max(baseInset, (g.size.width - cap) / 2)
+            let margins = ContentWidthCapLayout.horizontalMargins(
+                width: g.size.width,
+                cap: cap,
+                safeLeading: g.safeAreaInsets.leading,
+                safeTrailing: g.safeAreaInsets.trailing
+            )
             self
-                .contentMargins(.leading, pad, for: .scrollContent)
-                .contentMargins(.trailing, pad, for: .scrollContent)
+                .contentMargins(.leading, margins.leading, for: .scrollContent)
+                .contentMargins(.trailing, margins.trailing, for: .scrollContent)
         }
     }
 }

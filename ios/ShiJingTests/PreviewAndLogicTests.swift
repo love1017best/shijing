@@ -407,4 +407,32 @@ final class PreviewAndLogicTests: XCTestCase {
         let decodedCurrent = try JSONDecoder().decode(CurrentMac.self, from: oldCurrentJSON)
         XCTAssertNil(decodedCurrent.tlsFingerprint)
     }
+
+    func testContentWidthCapMarginsRespectHorizontalSafeArea() {
+        // iPhone Duo 外屏竖屏（NavigationStack 根列表，如概览 / 图库目录）：内容区宽 382、右侧浮动标签栏占 84pt 安全区
+        let duoOuterDirect = ContentWidthCapLayout.horizontalMargins(width: 382, cap: 680, safeLeading: 0, safeTrailing: 84)
+        XCTAssertEqual(duoOuterDirect.leading, 20)
+        XCTAssertEqual(duoOuterDirect.trailing, 104)
+
+        // iPhone Duo 外屏竖屏（TabView(.page) 内，如设置 / 记录）：安全区已被容器扣掉，两端对称留 20pt
+        let duoOuterPaged = ContentWidthCapLayout.horizontalMargins(width: 382, cap: 680, safeLeading: 0, safeTrailing: 0)
+        XCTAssertEqual(duoOuterPaged.leading, 20)
+        XCTAssertEqual(duoOuterPaged.trailing, 20)
+
+        // iPhone Duo 外屏横屏（左侧 84pt 安全区）
+        let duoOuterLandscape = ContentWidthCapLayout.horizontalMargins(width: 594, cap: 680, safeLeading: 84, safeTrailing: 0)
+        XCTAssertEqual(duoOuterLandscape.leading, 104)
+        XCTAssertEqual(duoOuterLandscape.trailing, 20)
+
+        // iPhone Duo 内屏横屏（NavigationStack 二级页，如待处理操作）：宽 867 + 右侧 84pt 安全区，居中收窄至 680pt
+        let duoInnerDirect = ContentWidthCapLayout.horizontalMargins(width: 867, cap: 680, safeLeading: 0, safeTrailing: 84)
+        XCTAssertEqual(duoInnerDirect.leading, 93.5, accuracy: 0.01)
+        XCTAssertEqual(duoInnerDirect.trailing, 177.5, accuracy: 0.01)
+        XCTAssertEqual((867 + 84) - duoInnerDirect.leading - duoInnerDirect.trailing, 680, accuracy: 0.01)
+
+        // 普通 iPhone 横屏（两侧灵动岛安全区 62pt）
+        let phoneLandscape = ContentWidthCapLayout.horizontalMargins(width: 750, cap: 680, safeLeading: 62, safeTrailing: 62)
+        XCTAssertEqual(phoneLandscape.leading, 97, accuracy: 0.01)
+        XCTAssertEqual(phoneLandscape.trailing, 97, accuracy: 0.01)
+    }
 }
