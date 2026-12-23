@@ -93,6 +93,78 @@ func TestSystemEncodeJPEG(t *testing.T) {
 	}
 }
 
+// 检查 ImageIO 直出 PNG 的格式、原分辨率保留与 EXIF 方向转正。
+func TestSystemEncodePNG(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// 普通 JPEG：保留完整原分辨率并转成合法 PNG
+	jpgPath := filepath.Join(dir, "sample.jpg")
+	src := image.NewRGBA(image.Rect(0, 0, 320, 180))
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 320; x++ {
+			src.SetRGBA(x, y, color.RGBA{40, 120, 200, 255})
+		}
+	}
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, src, &jpeg.Options{Quality: 92}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jpgPath, jpgBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := SystemEncodePNG(jpgPath)
+	if !ok || len(raw) < 8 || string(raw[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("SystemEncodePNG 失败: ok=%v len=%d", ok, len(raw))
+	}
+	out, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("解码输出 PNG 失败: %v", err)
+	}
+	if b := out.Bounds(); b.Dx() != 320 || b.Dy() != 180 {
+		t.Errorf("应保持原分辨率 320x180，实际 %v", b)
+	}
+	if r, g, b, _ := out.At(160, 90).RGBA(); r>>8 < 30 || r>>8 > 55 || g>>8 < 110 || g>>8 > 135 || b>>8 < 185 || b>>8 > 215 {
+		t.Errorf("颜色偏离预期: %d %d %d", r>>8, g>>8, b>>8)
+	}
+
+	// 带 EXIF Orientation=8（逆时针 90°）的 320x180 JPEG：输出 PNG 应转正为 180x320
+	rotPath := filepath.Join(dir, "orient8.jpg")
+	app1 := []byte{
+		0xFF, 0xE1, 0x00, 0x22, // APP1 marker + length (34 bytes)
+		'E', 'x', 'i', 'f', 0x00, 0x00,
+		'I', 'I', 0x2A, 0x00, // Little-endian TIFF
+		0x08, 0x00, 0x00, 0x00, // IFD0 offset = 8
+		0x01, 0x00, // 1 entry
+		0x12, 0x01, // Tag Orientation (0x0112)
+		0x03, 0x00, // Type SHORT (3)
+		0x01, 0x00, 0x00, 0x00, // Count 1
+		0x08, 0x00, 0x00, 0x00, // Value 8
+		0x00, 0x00, 0x00, 0x00, // Next IFD = 0
+	}
+	jpgBytes := jpgBuf.Bytes()
+	rotBytes := append(append([]byte{}, jpgBytes[:2]...), app1...)
+	rotBytes = append(rotBytes, jpgBytes[2:]...)
+	if err := os.WriteFile(rotPath, rotBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rotPNG, ok := SystemEncodePNG(rotPath)
+	if !ok {
+		t.Fatalf("带 EXIF 旋转的 JPEG 编码 PNG 失败")
+	}
+	rotImg, err := png.Decode(bytes.NewReader(rotPNG))
+	if err != nil {
+		t.Fatalf("解码转正后的 PNG 失败: %v", err)
+	}
+	if b := rotImg.Bounds(); b.Dx() != 180 || b.Dy() != 320 {
+		t.Errorf("EXIF Orientation=8 应转正为 180x320，实际 %v", b)
+	}
+
+	if raw, ok := SystemEncodePNG(filepath.Join(dir, "没有.jpg")); ok || raw != nil {
+		t.Errorf("不存在的文件应返回 nil, false，实际 ok=%v len=%d", ok, len(raw))
+	}
+}
+
 func BenchmarkSystemEncodeJPEG(b *testing.B) {
 	dir := b.TempDir()
 	p := filepath.Join(dir, "large.jpg")

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"desktop/core"
+
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
@@ -48,6 +50,9 @@ func (a *app) previewKeys(c *ui.Context, wall string, hasSrc, canDelete bool, st
 	case hasSrc && a.pressed(c, "reveal", true):
 		a.jumpBuf = ""
 		a.revealSource(a.wallSource(wall))
+	case c.Shortcut(ui.Cmd, ui.KeyC) && !c.ShortcutRepeated():
+		a.jumpBuf = ""
+		a.copyWallpaperImage(wall)
 	}
 }
 
@@ -137,6 +142,54 @@ func (a *app) wallMenu(m *ui.Menu, wall string) {
 		a.openPath(wall)
 	}
 	if m.Item("在 Finder 中显示").Chosen() {
+		a.revealPath(wall)
+	}
+	if src != "" && m.Item("在 Finder 中显示原图").Chosen() {
+		a.revealSource(src)
+	}
+	m.Separator()
+	if m.Item(actRemove + "（原图保留）").Chosen() {
+		a.report(a.removeWallpaper(wall, false))
+	}
+	if src != "" {
+		if m.Item(actExclude + "（原图保留）").Chosen() {
+			a.report(a.removeWallpaper(wall, true))
+		}
+		if canDelete {
+			m.Separator()
+			if m.Item(actDelete).Danger().Chosen() {
+				a.askDeleteOriginal(wall)
+			}
+		}
+	}
+}
+
+// previewMenu 是大图预览图片的右键菜单：顶部为复制操作（图片、文件、路径），下方衔接本图常用操作。
+func (a *app) previewMenu(c *ui.Context, m *ui.Menu, wall string) {
+	src := a.wallSource(wall)
+	canDelete := src != "" && !a.isSampleOnlySource(src)
+	if m.Item("复制图片").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		a.copyWallpaperImage(wall)
+	}
+	if m.Item("复制文件").Chosen() {
+		a.copyWallpaperFile(wall)
+	}
+	if m.Item("复制壁纸路径").Chosen() {
+		c.WriteClipboard(core.ExpandUser(wall))
+		a.toast = "已复制壁纸路径"
+	}
+	if src != "" && m.Item("复制原图路径").Chosen() {
+		c.WriteClipboard(src)
+		a.toast = "已复制原图路径"
+	}
+	m.Separator()
+	if m.Item("从这张开始幻灯片").Disabled(a.isBusy()).Chosen() {
+		a.openSlideshowOf(wall)
+	}
+	if m.Item("用默认应用打开").Chosen() {
+		a.openPath(wall)
+	}
+	if m.Item("在 Finder 中显示壁纸").Chosen() {
 		a.revealPath(wall)
 	}
 	if src != "" && m.Item("在 Finder 中显示原图").Chosen() {
@@ -372,6 +425,11 @@ func (a *app) previewModal(c *ui.Context) {
 					box := ui.Box(c).Size(boxW, boxH).Radius(14).Clip().
 						Border(1, ui.RGBA(255, 255, 255, 0.14)).
 						Label("预览图片").Focusable().FocusRing(false).AutoFocus()
+					if !a.isDeletingOriginal() {
+						box.ContextMenu(func(m *ui.Menu) {
+							a.previewMenu(c, m, wall)
+						})
+					}
 					if bmp == nil {
 						msg := "正在载入…"
 						if _, tried := a.big[wall]; tried {
@@ -517,5 +575,5 @@ func (a *app) previewKeyHint() string {
 	if d := a.keyLabel("delete"); d != "" {
 		hint += d + " 后按回车确认删除，"
 	}
-	return hint + "输入编号按回车跳转，⌘Z 撤销移出，Esc 关闭。"
+	return hint + "输入编号按回车跳转，⌘C 复制图片，⌘Z 撤销移出，Esc 关闭。"
 }

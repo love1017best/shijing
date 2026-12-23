@@ -21,13 +21,15 @@ import (
 // fakeApp 用同步队列代替 Window.Update，用固定返回值代替系统对话框。
 type fakeApp struct {
 	*app
-	mu      sync.Mutex
-	queue   []func()
-	dirs    []string // pickDir 依次返回的目录
-	opened  []string
-	runCfgs []core.Config
-	runErr  error
-	release chan struct{} // 非 nil 时，假的流程会等它关闭才返回
+	mu           sync.Mutex
+	queue        []func()
+	dirs         []string // pickDir 依次返回的目录
+	opened       []string
+	copiedImages [][]byte
+	copiedFiles  []string
+	runCfgs      []core.Config
+	runErr       error
+	release      chan struct{} // 非 nil 时，假的流程会等它关闭才返回
 }
 
 // newHeadlessApp 构造不启动无窗口光栅化渲染器的测试 app，适用于不验证界面布局的纯逻辑测试，
@@ -54,6 +56,14 @@ func newHeadlessApp(t *testing.T) *fakeApp {
 	f.showErr = func(title, msg string) { t.Errorf("意外的错误弹窗 %s: %s", title, msg) }
 	f.openPath = func(p string) { f.opened = append(f.opened, p) }
 	f.revealPath = func(p string) { f.opened = append(f.opened, "reveal:"+p) }
+	f.copyImage = func(png []byte) error {
+		f.copiedImages = append(f.copiedImages, slices.Clone(png))
+		return nil
+	}
+	f.copyFile = func(p string) error {
+		f.copiedFiles = append(f.copiedFiles, p)
+		return nil
+	}
 	f.statDir = func(p string) bool { return !strings.Contains(p, "Offline") }
 	f.scanWallpapers = nil // 不读真实的壁纸文件夹
 	f.run = func(cfg core.Config, rep core.Reporter) (core.Summary, error) {

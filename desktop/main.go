@@ -130,6 +130,8 @@ func main() {
 			go func() { _ = mygo.Shell.OpenPath(core.ExpandUser(p)) }()
 		}
 		a.revealPath = func(p string) { mygo.Shell.ShowItemInFolder(core.ExpandUser(p)) }
+		a.copyImage = mygo.Clipboard.WriteImage
+		a.copyFile = func(p string) error { return mygo.Clipboard.WriteFiles(p) }
 		useLiquidGlass := supportsNativeLiquidGlass()
 		a.liquidGlassSidebar = useLiquidGlass
 		winOpts := mygo.WindowOptions{

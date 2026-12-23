@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +15,135 @@ import (
 	"time"
 
 	"desktop/core"
+	"desktop/internal/imagedec"
 )
+
+// ── 复制到系统剪贴板 ──────────────────────────────────────────────────────
+
+var pngMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+// encodeWallpaperPNG 将壁纸文件编码为 PNG 字节供剪贴板写入。
+// 源文件已是 PNG 时直接读取原字节；其他格式优先使用 macOS ImageIO 保留原分辨率并按 EXIF 方向转正，失败回退纯 Go 解码编码。
+func encodeWallpaperPNG(path string) ([]byte, error) {
+	p := core.ExpandUser(path)
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	var head [8]byte
+	n, rerr := io.ReadFull(f, head[:])
+	_ = f.Close()
+	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+		return nil, rerr
+	}
+	if n == len(pngMagic) && bytes.Equal(head[:], pngMagic) {
+		return os.ReadFile(p)
+	}
+	if raw, ok := imagedec.SystemEncodePNG(p); ok {
+		return raw, nil
+	}
+	src, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	img, _, err := image.Decode(src)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// copyWallpaperImage 在后台把当前壁纸编码为 PNG 并写入系统剪贴板，不阻塞界面主线程。
+func (a *app) copyWallpaperImage(wall string) {
+	if wall == "" || a.copyImage == nil {
+		return
+	}
+	a.copySeq++
+	seq := a.copySeq
+	finish := func(data []byte, err error) {
+		if a.copySeq != seq {
+			return
+		}
+		if err != nil {
+			a.toast = "复制图片失败：" + err.Error()
+			return
+		}
+		if err := a.copyImage(data); err != nil {
+			a.toast = "复制图片失败：" + err.Error()
+			return
+		}
+		a.toast = "已复制图片"
+	}
+	if a.update == nil {
+		data, err := encodeWallpaperPNG(wall)
+		finish(data, err)
+		return
+	}
+	go func() {
+		data, err := encodeWallpaperPNG(wall)
+		a.update(func() { finish(data, err) })
+	}()
+}
+
+// copyWallpaperFile 把壁纸文件写入系统剪贴板（可在 Finder 中粘贴文件）。
+// 软链接模式下解析真实目标文件（在后台完成，避免未连接网络卷阻塞主线程）。
+func (a *app) copyWallpaperFile(wall string) {
+	if wall == "" || a.copyFile == nil {
+		return
+	}
+	p := core.ExpandUser(wall)
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		a.toast = "复制文件失败：" + err.Error()
+		return
+	}
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		a.toast = "复制文件失败：" + err.Error()
+		return
+	}
+	a.copySeq++
+	seq := a.copySeq
+	finish := func(target string, err error) {
+		if a.copySeq != seq {
+			return
+		}
+		if err != nil {
+			a.toast = "复制文件失败：" + err.Error()
+			return
+		}
+		if err := a.copyFile(target); err != nil {
+			a.toast = "复制文件失败：" + err.Error()
+			return
+		}
+		a.toast = "已复制文件"
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		finish(abs, nil)
+		return
+	}
+	resolve := func() (string, error) {
+		target, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return "", errors.New("原图文件不可访问，请检查图库连接")
+		}
+		return filepath.Abs(target)
+	}
+	if a.update == nil {
+		target, err := resolve()
+		finish(target, err)
+		return
+	}
+	go func() {
+		target, err := resolve()
+		a.update(func() { finish(target, err) })
+	}()
+}
 
 // ── 缩略图上的操作 ────────────────────────────────────────────────────────
 

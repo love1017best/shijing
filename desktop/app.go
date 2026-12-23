@@ -63,6 +63,7 @@ type previewState struct {
 	wheelAt        time.Time // 上一次触控板滚动的时间：停顿一会儿就把 wheelAcc 清零
 	undo           []removedWall
 	undoSeq        int
+	copySeq        uint64 // 复制图片请求序号：后台编码返回时只落盘最新一次，避免旧任务覆盖新剪贴板
 }
 
 // keyRecorder 是「快捷键」页正在录制的状态。
@@ -82,6 +83,8 @@ type hostHooks struct {
 	confirmDelete  func(detail string) (ok, dontAsk bool)      // 运行前确认删除原图（后台阻塞调用）；为 nil 时不确认
 	openPath       func(path string)                           // 在 Finder 中打开
 	revealPath     func(path string)                           // 在 Finder 中显示并选中这个文件
+	copyImage      func(png []byte) error                      // 将 PNG 图片写入系统剪贴板
+	copyFile       func(path string) error                     // 将本地文件路径写入系统剪贴板（原生文件对象）
 	statDir        func(path string) bool                      // 目录是否存在（可能阻塞）
 	run            func(core.Config, core.Reporter) (core.Summary, error)
 	scanWallpapers func(dir string) scannedWallpapers          // 读取壁纸文件夹、生成缩略图（后台调用）；为 nil 时不显示缩略图

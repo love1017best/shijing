@@ -58,18 +58,6 @@ func SystemEncodeJPEG(path string, width, quality int) ([]byte, bool) {
 	}
 	defer io.safeRelease(img)
 
-	data := io.dataCreateMutable(0, 0)
-	if data == 0 {
-		return nil, false
-	}
-	defer io.safeRelease(data)
-
-	dest := io.destCreate(data, io.utiJPEG, 1, 0)
-	if dest == 0 {
-		return nil, false
-	}
-	defer io.safeRelease(dest)
-
 	if quality < 1 {
 		quality = 1
 	} else if quality > 100 {
@@ -86,6 +74,36 @@ func SystemEncodeJPEG(path string, width, quality int) ([]byte, bool) {
 	if props != 0 {
 		defer io.safeRelease(props)
 	}
+	return encodeCGImage(io, img, io.utiJPEG, props)
+}
+
+// SystemEncodePNG 用 macOS ImageIO 直接完成「原分辨率读取 + 按 EXIF 转正 + PNG 编码」，
+// 供复制图片到系统剪贴板使用。失败返回 nil, false，由调用方退回纯 Go 路径。
+func SystemEncodePNG(path string) ([]byte, bool) {
+	io := loadImageIO()
+	if io == nil || path == "" || io.destCreate == nil || io.utiPNG == 0 {
+		return nil, false
+	}
+	img := io.loadThumbnailCGImage(path, 0)
+	if img == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(img)
+	return encodeCGImage(io, img, io.utiPNG, 0)
+}
+
+func encodeCGImage(io *imageIO, img, uti, props uintptr) ([]byte, bool) {
+	data := io.dataCreateMutable(0, 0)
+	if data == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(data)
+
+	dest := io.destCreate(data, uti, 1, 0)
+	if dest == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(dest)
 
 	io.destAddImage(dest, img, props)
 	if !io.destFinalize(dest) {
@@ -130,13 +148,15 @@ func (io *imageIO) loadThumbnailCGImage(path string, width int) uintptr {
 	if orient >= 5 { // 转 90° 的方向：宽高互换
 		pw, ph = ph, pw
 	}
-	// ThumbnailMaxPixelSize 限的是长边：按目标宽度换算成长边；不放大
-	maxPix := int32(width)
-	if ph > pw {
-		maxPix = int32(int64(width) * int64(ph) / int64(pw))
-	}
-	if int32(width) >= pw {
+	// ThumbnailMaxPixelSize 限的是长边：width <= 0 时保留完整原分辨率；否则按目标宽度换算成长边、不放大
+	var maxPix int32
+	if width <= 0 || int32(width) >= pw {
 		maxPix = max(pw, ph)
+	} else {
+		maxPix = int32(width)
+		if ph > pw {
+			maxPix = int32(int64(width) * int64(ph) / int64(pw))
+		}
 	}
 	num := io.numCreate(0, cfNumberSInt32, unsafe.Pointer(&maxPix))
 	if num == 0 {
@@ -189,7 +209,7 @@ type imageIO struct {
 	kWidth, kHeight, kOrient                 uintptr
 	kAlways, kTransform, kMaxSize, kCacheNow uintptr
 	kTrue, kSRGB, kLossyQuality              uintptr
-	srgbCS, utiJPEG                          uintptr // 进程级复用的 sRGB CGColorSpaceRef 与 "public.jpeg" CFStringRef
+	srgbCS, utiJPEG, utiPNG                  uintptr // 进程级复用的 sRGB CGColorSpaceRef 与 "public.jpeg" / "public.png" CFStringRef
 	keyCallBacks, valCallBacks               uintptr
 }
 
@@ -282,6 +302,8 @@ func loadImageIO() *imageIO {
 		}
 		jpegUTI := []byte("public.jpeg")
 		io.utiJPEG = io.strCreateBytes(0, &jpegUTI[0], len(jpegUTI), cfStringEncodingUTF8, false)
+		pngUTI := []byte("public.png")
+		io.utiPNG = io.strCreateBytes(0, &pngUTI[0], len(pngUTI), cfStringEncodingUTF8, false)
 		io.keyCallBacks = addr(cf, "kCFTypeDictionaryKeyCallBacks")
 		io.valCallBacks = addr(cf, "kCFTypeDictionaryValueCallBacks")
 		imageIOLib = io
