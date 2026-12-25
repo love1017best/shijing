@@ -435,4 +435,27 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(phoneLandscape.leading, 97, accuracy: 0.01)
         XCTAssertEqual(phoneLandscape.trailing, 97, accuracy: 0.01)
     }
+
+    func testSwipeHapticTriggerRules() {
+        XCTAssertTrue(WallPreview.shouldTriggerSwipeHaptic(from: "a.jpg", to: "b.jpg", enabled: true))
+        XCTAssertFalse(WallPreview.shouldTriggerSwipeHaptic(from: "a.jpg", to: "a.jpg", enabled: true))
+        XCTAssertFalse(WallPreview.shouldTriggerSwipeHaptic(from: "a.jpg", to: "b.jpg", enabled: false))
+    }
+
+    func testSwipeHapticsPreferenceDefaultAndPersistence() {
+        let suiteName = "ShiJingTests.SwipeHaptics.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertTrue(WallPreview.isSwipeHapticsEnabled(in: defaults))
+
+        defaults.set(false, forKey: WallPreview.swipeHapticsKey)
+        XCTAssertFalse(WallPreview.isSwipeHapticsEnabled(in: defaults))
+
+        defaults.set(true, forKey: WallPreview.swipeHapticsKey)
+        XCTAssertTrue(WallPreview.isSwipeHapticsEnabled(in: defaults))
+    }
 }

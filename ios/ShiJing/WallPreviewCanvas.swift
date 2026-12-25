@@ -5,7 +5,7 @@ import UIKit
 /// 手势过程中不触发外层顶栏、底栏、缩略图条和按钮重算。
 struct PreviewCanvas: View {
     let session: RemoteSession
-    @Binding var current: String
+    let current: String
     @Binding var chrome: Bool
     @Binding var showsInfo: Bool
     @Binding var dismissing: Bool
@@ -16,6 +16,7 @@ struct PreviewCanvas: View {
     let topBarBottom: CGFloat
     let bottomBarTop: CGFloat?
     let windowSafeBottom: CGFloat
+    let onNavigate: (String) -> Void
     let onDismiss: () -> Void
 
     @State private var axis: PreviewGestureLogic.Axis?
@@ -215,7 +216,7 @@ struct PreviewCanvas: View {
 
     private func step(_ d: Int) {
         guard let i = index, !walls.isEmpty else { return }
-        current = walls[PreviewGestureLogic.wrappedIndex(current: i, delta: d, count: walls.count)].name
+        onNavigate(walls[PreviewGestureLogic.wrappedIndex(current: i, delta: d, count: walls.count)].name)
         resetZoom()
         flipped = false
     }

@@ -377,7 +377,7 @@ extension WallPreview {
             // 侧边有一列按钮或普通 iPhone 左灵动岛时分别从左右让开（直接缩窄这条，加 padding 挡不住滚动内容画到屏幕边上），
             // 条按自己的正中（照系统相册）
             FilmStrip(session: session, current: current, screenMidX: lay.sideColumn ? nil : screenMidX,
-                      leadingInset: lay.filmStripLeadingInset, trailingInset: lay.filmStripTrailingInset) { go(to: $0) }
+                      leadingInset: lay.filmStripLeadingInset, trailingInset: lay.filmStripTrailingInset) { navigate(to: $0) }
                 .padding(.horizontal, -20)
 
             if showsInfo {

@@ -168,7 +168,6 @@ struct FilmStrip: View {
         .onChange(of: pos) { _, new in
             if let new, new != current, !following { onSelect(new) }
         }
-        .sensoryFeedback(.selection, trigger: current)
         .accessibilityHidden(true) // 读屏用顶部的编号和左右滑就够了
     }
 

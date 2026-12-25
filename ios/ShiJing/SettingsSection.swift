@@ -15,6 +15,7 @@ struct SettingsPage: View {
     @State private var customResolution = false
     /// 设置分三类：mac = 电脑上的拾景（遥控改的），phone = 这台手机（离线缓存等），about = 版本和签名
     @AppStorage("settingsGroup") private var groupRaw = "mac"
+    @AppStorage(WallPreview.swipeHapticsKey) private var previewSwipeHaptics = true
     @State private var confirmCancelAllPending = false
 
     var body: some View {
@@ -151,12 +152,22 @@ struct SettingsPage: View {
         state.version.isEmpty ? "尚未连接" : "v" + state.version
     }
 
-    /// 这台手机：离线缓存、离线时记下的待处理操作，还有两边的版本。
+    /// 这台手机：离线模式、大图预览偏好、离线缓存和离线时记下的待处理操作。
     @ViewBuilder
     private func phoneContent(_ state: RemoteSession.SettingsSlice) -> some View {
         if !session.queued.isEmpty { offlineQueueLink }
         offlineModeSection
+        previewSection
         offlineSection
+    }
+
+    /// 大图预览本机偏好：滑动切图震动反馈（隐藏 UI 时同样生效）。
+    private var previewSection: some View {
+        Section {
+            Toggle("滑动震动反馈", isOn: $previewSwipeHaptics)
+        } header: {
+            HelpHeader("大图预览", "开启后，在大图预览中左右滑动切换图片或拖动底部缩略图条时会触发震动反馈，隐藏界面时同样生效。")
+        }
     }
 
     /// 离线模式：打开后停止连接电脑（事件流、后台缓存、小组件刷新都不发请求），只看手机上的缓存。

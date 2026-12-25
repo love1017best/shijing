@@ -57,10 +57,25 @@ struct WallPreview: View {
     /// 打开输编号提示框那一刻的版式尺寸（见 layoutSize）
     @State var jumpLayout = CGSize.zero
     @State var jumpText = ""
+    /// 用户主动切图（左右滑翻页、拖动/点选缩略图条、编号跳转）计数，驱动常驻的滑动震动反馈
+    @State private var swipeFeedbackTick = 0
+    @AppStorage(WallPreview.swipeHapticsKey) private var swipeHaptics = true
     @Environment(\.dismiss) var dismiss
 
     /// 文件名开着还是收着：关预览时记住，下次打开还是上次的样子
     private static let infoOpenKey = "previewInfoOpen"
+    /// 大图预览滑动切图时是否触发震动反馈（本机设置，默认开启）
+    static let swipeHapticsKey = "previewSwipeHaptics"
+
+    /// 判断一次切图是否应触发滑动震动反馈（用于视图与单元测试共享规则）。
+    static func shouldTriggerSwipeHaptic(from oldName: String, to newName: String, enabled: Bool) -> Bool {
+        enabled && oldName != newName
+    }
+
+    /// 读取本机「滑动震动反馈」设置（未写入时默认开启）。
+    static func isSwipeHapticsEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: swipeHapticsKey) as? Bool ?? true
+    }
 
     init(session: RemoteSession, startName: String) {
         self.session = session
@@ -137,7 +152,7 @@ struct WallPreview: View {
         ZStack(alignment: .top) {
             PreviewCanvas(
                 session: session,
-                current: $current,
+                current: current,
                 chrome: $chrome,
                 showsInfo: $showsInfo,
                 dismissing: $dismissing,
@@ -148,6 +163,7 @@ struct WallPreview: View {
                 topBarBottom: topBarBottom,
                 bottomBarTop: bottomBarTop,
                 windowSafeBottom: windowSafe.bottom,
+                onNavigate: { navigate(to: $0) },
                 onDismiss: { dismiss() }
             )
             // 顶栏底栏浮在图上
@@ -212,7 +228,7 @@ struct WallPreview: View {
         .alert("跳到第几张", isPresented: $jumping) {
             TextField("1–\(walls.count)", text: $jumpText).keyboardType(.numberPad)
             Button("跳转") {
-                if let n = Int(jumpText), (1...walls.count).contains(n) { go(to: walls[n - 1].name) }
+                if let n = Int(jumpText), (1...walls.count).contains(n) { navigate(to: walls[n - 1].name) }
             }
             Button("取消", role: .cancel) {}
         }
@@ -225,6 +241,10 @@ struct WallPreview: View {
             }
             let oldIdx = old.firstIndex { $0.name == current } ?? 0
             go(to: new[min(oldIdx, new.count - 1)].name)
+        }
+        // 挂在常驻外层而非 FilmStrip 上：隐藏 UI 全屏滑动翻页时同样生效，受「滑动震动反馈」开关控制
+        .sensoryFeedback(.selection, trigger: swipeFeedbackTick) { old, new in
+            swipeHaptics && new != old
         }
         .sensoryFeedback(.success, trigger: session.walls.count) { old, new in new < old }
         // 关掉预览：记住操作列表是开着还是收着，下次打开还是这个样子
@@ -262,5 +282,14 @@ struct WallPreview: View {
 
     func go(to name: String) {
         current = name
+    }
+
+    /// 用户主动切换图片（左右滑、缩略图条、输入编号跳转）：切图并按设置触发震动反馈。
+    func navigate(to name: String) {
+        let shouldBuzz = Self.shouldTriggerSwipeHaptic(from: current, to: name, enabled: swipeHaptics)
+        current = name
+        if shouldBuzz {
+            swipeFeedbackTick &+= 1
+        }
     }
 }
