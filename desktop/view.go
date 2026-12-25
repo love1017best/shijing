@@ -70,18 +70,17 @@ func (a *app) view(c *ui.Context) {
 	} else if glassSide {
 		c.Root().Background(pageBg(t))
 		ui.Box(c).Fill().Background(pageBg(t)).Children(func() {
-			// 1. 背景延伸层（模拟 Apple backgroundExtensionEffect）：
-			//    将当前壁纸柔和放大、高斯模糊并向右渐变融入 pageBg，使悬浮在上的液态玻璃侧边栏透出当前壁纸氛围色调。
-			a.sidebarBackdrop(c, t)
-
-			// 2. 右侧内容区：滚动内容自然滑到顶部拖拽条下方，配合 macOS 26 / 27 Scroll Edge 柔和渐隐
+			// 1. 右侧内容区：窗口画布保持统一的 pageBg，滚动内容自然滑到顶部拖拽条下方，配合 Scroll Edge 柔和渐隐
 			topDrag := float32(24)
 			if c.TitleBar().Height > 0 {
 				topDrag = 36
 			}
 			a.renderScrollContent(c, t, sidebarWidth+sidebarInset, topDrag, topDrag+4)
 
-			// 3. 悬浮液态玻璃侧边栏：浮在延伸背景与内容层之上，依赖光学折射边缘与 1px 高光细边建立层次，不叠人工投影
+			// 2. 侧边栏氛围底图：严格裁切在悬浮侧边栏圆角轮廓内，不向四周留白或右侧主体区溢出，避免与 pageBg 产生色差与切线
+			a.sidebarBackdrop(c, t)
+
+			// 3. 悬浮液态玻璃侧边栏：浮在氛围底图之上，依赖光学折射边缘与 1px 高光细边建立层次，不叠人工投影
 			ui.Themed(c, sidebarGlassTheme(t)).Absolute().
 				Top(sidebarInset).Bottom(sidebarInset).Left(sidebarInset).Width(sidebarWidth).
 				Radius(sidebarGlassRadius).Clip().
@@ -164,23 +163,26 @@ func (a *app) pageColumn(c *ui.Context, col ui.Element) {
 	})
 }
 
-// sidebarBackdrop 在悬浮液态玻璃侧边栏下方铺一层柔和延伸背景，模拟 macOS 26 / 27 的 backgroundExtensionEffect。
+// sidebarBackdrop 在悬浮液态玻璃侧边栏圆角轮廓内铺一层柔和的壁纸氛围底图（内缩 0.5pt 防圆角抗锯齿溢边），
+// 使侧边栏透出当前壁纸色调的同时，窗口外围留白与主体区域完全保持统一的 pageBg，不出现色差与衔接切线。
 // 使用后台一次性预模糊的低分辨率位图（shownHeroBlur），避免每帧在 Metal 后端执行离屏 glass.Blur。
 func (a *app) sidebarBackdrop(c *ui.Context, t *ui.Theme) {
-	bg := pageBg(t)
-	bandW := float32(sidebarWidth + sidebarInset*2 + 96)
 	blurBmp := a.walls.shownHeroBlur()
-	ui.Box(c).Absolute().Top(0).Left(0).Bottom(0).Width(bandW).Clip().PassThrough().Children(func() {
+	const trim = float32(0.5)
+	ui.Box(c).Absolute().
+		Top(sidebarInset + trim).Bottom(sidebarInset + trim).
+		Left(sidebarInset + trim).Width(sidebarWidth - trim*2).
+		Radius(sidebarGlassRadius - trim).Clip().PassThrough().Children(func() {
 		if blurBmp != nil {
-			alpha := float32(0.32)
+			alpha := float32(0.24)
 			if t.Dark {
-				alpha = 0.42
+				alpha = 0.28
 			}
 			ui.Image(c, blurBmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(alpha)
 		} else {
-			tint := t.Accent.Alpha(0.10)
+			tint := t.Accent.Alpha(0.08)
 			if t.Dark {
-				tint = t.Accent.Alpha(0.16)
+				tint = t.Accent.Alpha(0.12)
 			}
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).LinearGradient(ui.LinearGradient{
 				Angle: 160,
@@ -190,19 +192,6 @@ func (a *app) sidebarBackdrop(c *ui.Context, t *ui.Theme) {
 				},
 			})
 		}
-		// 向右平滑过渡到 pageBg，消除延伸层右边缘边界感
-		leftFade := float32(0.18)
-		if t.Dark {
-			leftFade = 0.08
-		}
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).LinearGradient(ui.LinearGradient{
-			Angle: 90,
-			Stops: []ui.GradientStop{
-				{Color: bg.Alpha(leftFade), At: 0},
-				{Color: bg.Alpha(0.42), At: 0.58},
-				{Color: bg, At: 1},
-			},
-		})
 	})
 }
 

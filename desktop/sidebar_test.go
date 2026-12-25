@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"image/color"
 	"runtime"
 	"testing"
 
@@ -175,4 +176,77 @@ func TestSidebarCollapseAndFloatingTopNav(t *testing.T) {
 		t.Fatal("再按 ⌥⌘S 应展开侧边栏")
 	}
 }
+
+func TestExpandedSidebarSeamlessBackground(t *testing.T) {
+	// 高饱和橘红色壁纸：若氛围层溢出到侧边栏外部或右侧主体区，像素色差会非常明显
+	vivid := image.NewRGBA(image.Rect(0, 0, 64, 40))
+	for y := range 40 {
+		for x := range 64 {
+			vivid.SetRGBA(x, y, color.RGBA{R: 245, G: 95, B: 40, A: 255})
+		}
+	}
+	vividBmp := ui.NewBitmap(vivid)
+
+	diff := func(a, b color.RGBA) int {
+		abs := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		return max(abs(int(a.R)-int(b.R)), max(abs(int(a.G)-int(b.G)), abs(int(a.B)-int(b.B))))
+	}
+
+	for _, dark := range []bool{false, true} {
+		f, _ := newFakeApp(t)
+		f.liquidGlassSidebar = true
+		f.page = pageAbout
+		f.walls = wallpapers{
+			dir:      f.cfg.DestDir,
+			hero:     vividBmp,
+			heroBlur: vividBmp,
+			heroPath: "/w/vivid.jpg",
+			thumbs:   map[string]*ui.Bitmap{"/w/vivid.jpg": vividBmp},
+			all:      []string{"/w/vivid.jpg"},
+		}
+		f.wallsLoadedGen = f.wallsGen
+
+		tt := ui.NewTesterWith(f.view, 1040, 760, ui.TesterOptions{Dark: dark})
+		tt.SetTitleBar(ui.TitleBar{Height: titleBarHeight, Left: 78})
+		tt.Frame()
+		tt.Frame()
+
+		out := tt.Image()
+		scale := max(out.Bounds().Dx()/1040, 1)
+		// 主体区右下角远离侧边栏与卡片的纯背景基准点
+		ref := out.RGBAAt(980*scale, 700*scale)
+
+		// 检查侧边栏外围留白（上、左、下）与右侧衔接区（含顶部 ScrollEdge 区域）均与主体背景完全一致
+		probes := []struct {
+			name string
+			x, y int
+		}{
+			{"侧边栏上方留白", 110, 4},
+			{"侧边栏左侧留白", 4, 380},
+			{"侧边栏下方留白", 110, 756},
+			{"右上衔接处-顶部切线区", sidebarWidth + sidebarInset + 4, 16},
+			{"右上衔接处-ScrollEdge区", sidebarWidth + sidebarInset + 20, 28},
+			{"右侧紧邻主体区-中部", sidebarWidth + sidebarInset + 6, 380},
+			{"右侧原延伸带中段", sidebarWidth + sidebarInset + 60, 700},
+		}
+		for _, p := range probes {
+			got := out.RGBAAt(p.x*scale, p.y*scale)
+			if d := diff(got, ref); d > 1 {
+				t.Errorf("Dark=%v %s(%d,%d) 像素=%v，与主体背景基准=%v 存在色差 %d", dark, p.name, p.x, p.y, got, ref, d)
+			}
+		}
+
+		// 确认悬浮侧边栏内部确实透出了壁纸氛围色调（相对背景基准有明显暖色调偏移）
+		inside := out.RGBAAt(110*scale, 520*scale)
+		if int(inside.R)-int(inside.B) <= int(ref.R)-int(ref.B)+4 {
+			t.Errorf("Dark=%v 侧边栏内部像素=%v 未体现暖色壁纸氛围（基准=%v）", dark, inside, ref)
+		}
+	}
+}
+
 
