@@ -37,13 +37,41 @@ jobs:
 
   ios:
     name: iOS Remote (Swift)
-    runs-on: macos-latest
+    runs-on: xcode-27
     defaults:
       run:
         working-directory: ios
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(python3 - <<'PY'
+          import glob, os, re
+
+          def ver_key(path):
+              name = os.path.basename(path)
+              nums = [int(x) for x in re.findall(r'\d+', name)]
+              is_pre = bool(re.search(r'beta|rc|release_candidate', name, re.I))
+              return (nums, not is_pre)
+
+          real_apps = {}
+          for p in glob.glob("/Applications/Xcode*.app"):
+              if os.path.basename(p) == "Xcode.app":
+                  continue
+              real = os.path.realpath(p)
+              if os.path.isdir(os.path.join(real, "Contents", "Developer")):
+                  real_apps[real] = real
+
+          if real_apps:
+              print(max(real_apps.values(), key=ver_key))
+          PY
+          )
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
 
       - name: Generate Xcode project
         run: |
@@ -55,24 +83,25 @@ jobs:
       - name: Unit tests (iOS Simulator)
         run: |
           SIM_ID=$(python3 - <<'PY'
-          import json, subprocess
+          import json, re, subprocess
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"]))
+
+          def rt_key(rt):
+              return [int(x) for x in re.findall(r'\d+', rt)]
+
           preferred = None
           fallback = None
-          for rt, devs in data.get("devices", {}).items():
+          for rt in sorted(data.get("devices", {}).keys(), key=rt_key, reverse=True):
               if "iOS" not in rt:
                   continue
-              for d in devs:
+              for d in data["devices"][rt]:
                   if not d.get("isAvailable"):
                       continue
                   name = d.get("name", "")
-                  if name == "iPhone Duo":
+                  if name == "iPhone Duo" and preferred is None:
                       preferred = d["udid"]
-                      break
-                  if fallback is None and "iPhone" in name:
+                  elif fallback is None and "iPhone" in name:
                       fallback = d["udid"]
-              if preferred:
-                  break
           print(preferred or fallback or "")
           PY
           )
