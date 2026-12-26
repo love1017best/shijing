@@ -170,5 +170,13 @@ final class ImageStoreTests: XCTestCase {
         let loaded = await ImageStore.shared.load(session, "offline.jpg", .image)
         XCTAssertNotNil(loaded)
         XCTAssertNotNil(ImageStore.shared.cached(session, "offline.jpg", .image))
+
+        // 指定更高 maxPixel 时，按新档位独立解码并缓存，支持折叠屏展开与双指放大升级清晰度
+        let outer = await ImageStore.shared.load(session, "offline.jpg", .image, maxPixel: 800)
+        let inner = await ImageStore.shared.load(session, "offline.jpg", .image, maxPixel: 1600)
+        XCTAssertEqual(Int(outer?.size.width ?? 0), 800)
+        XCTAssertEqual(Int(inner?.size.width ?? 0), 1600)
+        XCTAssertNotNil(ImageStore.shared.cached(session, "offline.jpg", .image, maxPixel: 800))
+        XCTAssertNotNil(ImageStore.shared.cached(session, "offline.jpg", .image, maxPixel: 1600))
     }
 }

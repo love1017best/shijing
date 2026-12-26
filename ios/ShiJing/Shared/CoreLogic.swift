@@ -704,4 +704,23 @@ enum ImageDecodeCapLogic {
             return nil
         }
     }
+
+    /// 大图预览目标解码上限：`wantsFullDetail`（例如双指放大）时取完整档位上限，
+    /// 否则按当前画布/屏幕物理像素裁顶。
+    static func previewMaxPixel(
+        screenPixelSize: CGSize,
+        wantsFullDetail: Bool
+    ) -> Int {
+        let full = ImageKind.image.targetWidth ?? 2732
+        if wantsFullDetail { return full }
+        return maxPixel(for: .image, screenPixelSize: screenPixelSize) ?? full
+    }
+
+    /// 判断已加载的清晰度上限是否需要按新目标升级：
+    /// 仅当尚未加载（`loadedCap <= 0`）或目标清晰度更高时升级；
+    /// 已持有同等或更高清晰度（如内屏合回外屏、缩放归位）时直接复用，避免多余解码。
+    static func needsUpgrade(loadedCap: Int, targetCap: Int) -> Bool {
+        guard targetCap > 0 else { return false }
+        return loadedCap <= 0 || targetCap > loadedCap
+    }
 }

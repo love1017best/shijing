@@ -22,6 +22,8 @@ struct SlideshowView: View {
 
     @State var current: String
     @State private var shownImage: UIImage?
+    /// 当前展示大图对应的解码像素上限（折叠屏展开时自动静默升级清晰度）
+    @State private var shownImageCap = 0
     @State private var loadFailed = false
     @State private var wallNames: [String] = []
     @State private var order: [String] = []
@@ -54,6 +56,7 @@ struct SlideshowView: View {
     @State var occlusion = OcclusionInsets()
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
 
     init(session: RemoteSession, startName: String, onOpenPreview: @escaping (Wallpaper) -> Void) {
         self.session = session
@@ -75,6 +78,14 @@ struct SlideshowView: View {
     }
     private var layoutSize: CGSize {
         windowSize != .zero ? windowSize : canvasSize
+    }
+    private var targetImageCap: Int {
+        let pixelSize = CGSize(width: layoutSize.width * displayScale, height: layoutSize.height * displayScale)
+        let effective = (pixelSize.width > 0 && pixelSize.height > 0)
+            ? pixelSize
+            : ImageStore.shared.currentScreenPixelSize()
+        return ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: effective)
+            ?? ImageKind.image.targetWidth ?? 2732
     }
     var layout: SlideshowLayout {
         SlideshowLayout(
@@ -309,6 +320,18 @@ struct SlideshowView: View {
         .task {
             await loadInitialOrFallback(startingAt: current, animated: false)
         }
+        // 折叠屏展开等屏幕像素上限升高时，静默按新档位重解当前展示图，不打断播放也不闪黑
+        .task(id: "\(current)|\(targetImageCap)") {
+            let cap = targetImageCap
+            let name = current
+            guard shownImage != nil,
+                  ImageDecodeCapLogic.needsUpgrade(loadedCap: shownImageCap, targetCap: cap) else { return }
+            guard let upgraded = await ImageStore.shared.load(session, name, .image, maxPixel: cap),
+                  !Task.isCancelled,
+                  current == name else { return }
+            shownImage = upgraded
+            shownImageCap = cap
+        }
         // 自动播放循环：间隔 / 播放状态 / 手动切图变化时重置倒计时；自动切图不递增 playToken，避免取消自身预取任务
         .task(id: "\(playing)|\(intervalSec)|\(shuffle)|\(playToken)|\(scenePhase == .active)") {
             guard playing, scenePhase == .active else { return }
@@ -412,6 +435,7 @@ struct SlideshowView: View {
                 current = first
             }
             shownImage = nil
+            shownImageCap = 0
             loadFailed = true
         }
     }
@@ -420,12 +444,16 @@ struct SlideshowView: View {
     private func loadAndShow(name: String, animated: Bool) async -> Bool {
         // 已被移出或标记删除的壁纸不进入幻灯片展示（即使本地磁盘仍保留其缩略图/大图缓存供待处理页预览）
         guard session.wall(named: name) != nil else { return false }
-        var img = await ImageStore.shared.load(session, name, .image)
+        let cap = targetImageCap
+        var loadedCap = cap
+        var img = await ImageStore.shared.load(session, name, .image, maxPixel: cap)
         if img == nil {
             img = await ImageStore.shared.load(session, name, .hero)
+            loadedCap = 0
         }
         guard let img, !Task.isCancelled, session.wall(named: name) != nil else { return false }
         loadFailed = false
+        shownImageCap = loadedCap
         if animated {
             withAnimation(.easeInOut(duration: 0.7)) {
                 current = name
@@ -440,9 +468,10 @@ struct SlideshowView: View {
 
     private func schedulePrefetchNext(from name: String) {
         guard let next = SlideshowLogic.nextName(in: activeList, after: name) else { return }
+        let cap = targetImageCap
         prefetchTask?.cancel()
         prefetchTask = Task {
-            _ = await ImageStore.shared.load(session, next, .image)
+            _ = await ImageStore.shared.load(session, next, .image, maxPixel: cap)
         }
     }
 

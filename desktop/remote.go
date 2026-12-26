@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -211,6 +212,7 @@ func (rs *remoteServer) start() {
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         tlsCfg,
 		Protocols:         &protos,
+		ErrorLog:          newRemoteHTTPErrorLogger(rs.a),
 	}
 	go func(srv *http.Server, l net.Listener) {
 		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
@@ -255,6 +257,42 @@ func (rs *remoteServer) status() (port int, errText string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	return rs.port, rs.listenErr
+}
+
+// isBenignRemoteHTTPError 识别客户端切后台、网络切换或探测关闭导致的正常 TLS 握手半开断连，
+// 避免在 app.log 里刷出大量无害的 EOF 噪声，同时保留真实证书、协议或 handler 异常。
+func isBenignRemoteHTTPError(msg string) bool {
+	if !strings.Contains(msg, "TLS handshake error") {
+		return false
+	}
+	return strings.HasSuffix(msg, ": EOF") ||
+		strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "use of closed network connection")
+}
+
+type remoteHTTPErrorWriter struct {
+	sink func(string)
+}
+
+func (w remoteHTTPErrorWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if msg != "" && !isBenignRemoteHTTPError(msg) && w.sink != nil {
+		w.sink(msg)
+	}
+	return len(p), nil
+}
+
+func newRemoteHTTPErrorLoggerWithSink(sink func(string)) *log.Logger {
+	return log.New(remoteHTTPErrorWriter{sink: sink}, "", 0)
+}
+
+func newRemoteHTTPErrorLogger(a *app) *log.Logger {
+	return newRemoteHTTPErrorLoggerWithSink(func(msg string) {
+		if a != nil {
+			a.diagf("REMOTE", "%s", msg)
+		}
+	})
 }
 
 // ── 设备与鉴权 ────────────────────────────────────────────────────────────

@@ -450,6 +450,16 @@ private func testImageDecodeCapLogic() throws {
     let tiny = CGSize(width: 600, height: 800)
     try expect(ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: tiny) == 1280, "小窗口大图应保底 1280")
     try expect(ImageDecodeCapLogic.maxPixel(for: .thumb, screenPixelSize: tiny) == 360, "thumb 始终保持 360")
+
+    // 预览目标清晰度与升级判定（折叠屏展开 + 双指放大升级；合回外屏或缩放归位保留高清图不重复解码）
+    try expect(ImageDecodeCapLogic.previewMaxPixel(screenPixelSize: duoOuter, wantsFullDetail: false) == 2034, "外屏常态预览应为 2034")
+    try expect(ImageDecodeCapLogic.previewMaxPixel(screenPixelSize: duoOuter, wantsFullDetail: true) == 2732, "外屏双指放大应升级到 2732")
+    try expect(ImageDecodeCapLogic.previewMaxPixel(screenPixelSize: duoInner, wantsFullDetail: false) == 2732, "内屏展开预览应为 2732")
+    try expect(ImageDecodeCapLogic.needsUpgrade(loadedCap: 0, targetCap: 2034), "未加载时应触发加载")
+    try expect(ImageDecodeCapLogic.needsUpgrade(loadedCap: 2034, targetCap: 2732), "外屏展开到内屏或双指放大应触发清晰度升级")
+    try expect(!ImageDecodeCapLogic.needsUpgrade(loadedCap: 2732, targetCap: 2732), "相同清晰度不应重复解码")
+    try expect(!ImageDecodeCapLogic.needsUpgrade(loadedCap: 2732, targetCap: 2034), "内屏合回外屏或缩放归位不应降级重解")
+    try expect(!ImageDecodeCapLogic.needsUpgrade(loadedCap: 0, targetCap: 0), "无效目标上限不应触发升级")
 }
 
 @main

@@ -125,7 +125,7 @@ final class ImageStore {
     }
 
     /// 当前活跃窗口所在屏幕的物理像素尺寸（用于按设备屏幕裁顶大图解码；无活跃窗口时返回 `.zero` 退回默认上限）。
-    private func currentScreenPixelSize() -> CGSize {
+    func currentScreenPixelSize() -> CGSize {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
         guard let screen = scene?.screen else { return .zero }
@@ -135,8 +135,24 @@ final class ImageStore {
     }
 
     /// 当前屏幕下 `kind` 的解码像素上限：`.hero` / `.image` 按屏幕尺寸裁顶，折叠屏展开后自动切到更高档位。
-    func decodePixelCap(for kind: ImageKind) -> Int? {
-        ImageDecodeCapLogic.maxPixel(for: kind, screenPixelSize: currentScreenPixelSize())
+    func decodePixelCap(for kind: ImageKind, screenPixelSize: CGSize? = nil) -> Int? {
+        let size: CGSize
+        if let screenPixelSize, screenPixelSize.width > 0, screenPixelSize.height > 0 {
+            size = screenPixelSize
+        } else {
+            size = currentScreenPixelSize()
+        }
+        return ImageDecodeCapLogic.maxPixel(for: kind, screenPixelSize: size)
+    }
+
+    private func resolvedDecodeCap(for kind: ImageKind, maxPixel: Int?) -> Int? {
+        if kind.isLarge, let maxPixel, maxPixel > 0 {
+            if let base = kind.targetWidth {
+                return min(base, maxPixel)
+            }
+            return maxPixel
+        }
+        return decodePixelCap(for: kind)
     }
 
     /// 内存缓存的 key。用 Mac 的 id 而不是地址或客户端：`session.client()` 要读钥匙串，
@@ -148,9 +164,9 @@ final class ImageStore {
         return "\(session.macID.uuidString)|\(name)|\(kind.rawValue)"
     }
 
-    /// 已经在内存里的图（不发请求）。
-    func cached(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> UIImage? {
-        let cap = kind.isLarge ? decodePixelCap(for: kind) : nil
+    /// 已经在内存里的图（不发请求）。`maxPixel` 非空时按指定清晰度档位查找。
+    func cached(_ session: RemoteSession, _ name: String, _ kind: ImageKind, maxPixel: Int? = nil) -> UIImage? {
+        let cap = kind.isLarge ? resolvedDecodeCap(for: kind, maxPixel: maxPixel) : nil
         return memoryPool(for: kind).object(forKey: key(session, name, kind, cap: cap) as NSString)
     }
 
@@ -207,8 +223,9 @@ final class ImageStore {
 
     /// 读一张图：内存 → 磁盘（直接按屏幕像素上限下采样解码）→（有原图就本地缩）→ 在线时下载并写盘。
     /// 连不上电脑时只认磁盘上有的，不干等网络超时；所有等待视图都取消时中止底层任务。
-    func load(_ session: RemoteSession, _ name: String, _ kind: ImageKind) async -> UIImage? {
-        let decodeCap = decodePixelCap(for: kind)
+    /// `maxPixel` 非空时覆盖当前屏幕像素上限（供预览在折叠屏展开或双指放大时精确升级清晰度）。
+    func load(_ session: RemoteSession, _ name: String, _ kind: ImageKind, maxPixel: Int? = nil) async -> UIImage? {
+        let decodeCap = resolvedDecodeCap(for: kind, maxPixel: maxPixel)
         let k = key(session, name, kind, cap: decodeCap)
         let pool = memoryPool(for: kind)
         if let img = pool.object(forKey: k as NSString) { return img }
@@ -310,18 +327,32 @@ struct WallImage: View {
     /// `image` 对应的那张图（Mac + 文件名 + 档位）：网格列数变化（比如首次布局从 2 列变 3 列）
     /// 或列表变更复用视图时，旧的 `load` 任务结束后不会把新位置的图覆写成旧图。
     @State private var loadedKey: String?
+    /// `image` 当前已加载的清晰度像素上限：大档位图片（`.hero` / `.image`）在折叠屏展开时自动升级清晰度，
+    /// 升级过程中保留现有图像避免闪灰，合回外屏时不重复降级解码。
+    @State private var loadedCap = 0
+    /// 布局尺寸变化时同步的当前屏幕清晰度上限（仅 `kind.isLarge` 使用）。
+    @State private var observedCap: Int?
     /// 切回前台时重试一次（后台时正在下载的那张会被系统掐断，回来不然一直是灰的）
     @State private var retry = 0
     @Environment(\.scenePhase) private var scenePhase
 
     private var targetKey: String { "\(session.macID.uuidString)|\(wall.name)|\(kind.rawValue)" }
 
+    private var desiredCap: Int {
+        guard kind.isLarge else { return 0 }
+        return observedCap ?? ImageStore.shared.decodePixelCap(for: kind) ?? 0
+    }
+
     private var displayed: UIImage? {
         if loadedKey == targetKey, let image { return image }
-        return ImageStore.shared.cached(session, wall.name, kind) ?? fallback
+        let cap = desiredCap > 0 ? desiredCap : nil
+        return ImageStore.shared.cached(session, wall.name, kind, maxPixel: cap)
+            ?? ImageStore.shared.cached(session, wall.name, kind)
+            ?? fallback
     }
 
     var body: some View {
+        let cap = desiredCap
         ZStack {
             if let img = displayed {
                 Image(uiImage: img)
@@ -332,21 +363,41 @@ struct WallImage: View {
                 if !session.offline { ProgressView() } // 离线时没有就是没有，别一直转圈
             }
         }
-        .task(id: "\(targetKey)|\(session.offline ? "offline" : "online")|\(retry)") {
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            guard kind.isLarge else { return }
+            let next = ImageStore.shared.decodePixelCap(for: kind)
+            if next != observedCap { observedCap = next }
+        }
+        .task(id: "\(targetKey)|\(cap)|\(session.offline ? "offline" : "online")|\(retry)") {
             let key = targetKey
-            if let hit = ImageStore.shared.cached(session, wall.name, kind) {
+            let requestedCap = cap > 0 ? cap : nil
+            if loadedKey == key, image != nil,
+               (!kind.isLarge || !ImageDecodeCapLogic.needsUpgrade(loadedCap: loadedCap, targetCap: cap)) {
+                return
+            }
+            if let hit = ImageStore.shared.cached(session, wall.name, kind, maxPixel: requestedCap) {
                 loadedKey = key
+                loadedCap = cap
                 image = hit
                 return
             }
-            if loadedKey != key {
+            let upgrading = (loadedKey == key && image != nil)
+            if !upgrading {
                 image = nil
                 loadedKey = nil
+                loadedCap = 0
             }
-            let loaded = await ImageStore.shared.load(session, wall.name, kind)
+            let loaded = await ImageStore.shared.load(session, wall.name, kind, maxPixel: requestedCap)
             guard !Task.isCancelled, targetKey == key else { return }
-            loadedKey = key
-            image = loaded
+            if let loaded {
+                loadedKey = key
+                loadedCap = cap
+                image = loaded
+            } else if !upgrading {
+                loadedKey = key
+                loadedCap = 0
+                image = nil
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, (loadedKey != targetKey || image == nil) { retry += 1 }

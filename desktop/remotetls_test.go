@@ -203,3 +203,49 @@ func TestRemoteHTTP2SSEKeepAliveDoesNotTimeout(t *testing.T) {
 	_ = resp.Body.Close()
 	httpsClient.CloseIdleConnections()
 }
+
+func TestRemoteHTTPErrorFilter(t *testing.T) {
+	t.Parallel()
+	benign := []string{
+		"http: TLS handshake error from 10.7.1.118:62275: EOF",
+		"http: TLS handshake error from 10.7.2.68:57268: read tcp 10.7.1.2:52819->10.7.2.68:57268: read: connection reset by peer",
+		"http: TLS handshake error from 10.7.2.68:57269: write: broken pipe",
+		"http: TLS handshake error from [::1]:54321: use of closed network connection",
+	}
+	for _, msg := range benign {
+		if !isBenignRemoteHTTPError(msg) {
+			t.Errorf("预期过滤正常断连噪声，但被判定为异常: %q", msg)
+		}
+	}
+
+	actionable := []string{
+		"http: TLS handshake error from 10.7.1.118:62275: tls: client offered only unsupported versions",
+		"http: TLS handshake error from 10.7.1.118:62275: remote error: tls: bad certificate",
+		"http: panic serving 10.7.1.118:62275: runtime error: invalid memory address",
+		"http2: server: error reading preface from client: bogus",
+	}
+	for _, msg := range actionable {
+		if isBenignRemoteHTTPError(msg) {
+			t.Errorf("真实异常日志不应被过滤: %q", msg)
+		}
+	}
+
+	var kept []string
+	logger := newRemoteHTTPErrorLoggerWithSink(func(msg string) {
+		kept = append(kept, msg)
+	})
+	for _, msg := range benign {
+		logger.Print(msg)
+	}
+	for _, msg := range actionable {
+		logger.Print(msg)
+	}
+	if len(kept) != len(actionable) {
+		t.Fatalf("保留日志条数 = %d, want %d; got=%v", len(kept), len(actionable), kept)
+	}
+	for i, want := range actionable {
+		if kept[i] != want {
+			t.Errorf("kept[%d] = %q, want %q", i, kept[i], want)
+		}
+	}
+}

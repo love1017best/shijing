@@ -21,15 +21,36 @@ struct PreviewPage: View {
     var scale: CGFloat = 1
     var offset: CGSize = .zero
     @State private var image: UIImage?
+    /// 当前 `image` 对应的壁纸名与清晰度像素上限：折叠屏展开或双指放大时仅向更高清晰度无缝升级，
+    /// 合回外屏或缩小归位时保留已有高清图，避免闪灰或重复解码。
+    @State private var loadedName: String?
+    @State private var loadedCap = 0
     /// 加载过了（成功或失败）：失败时给一句明确的话，不再一直转圈
     @State private var tried = false
     /// 重新加载一次（切到后台再回来时，正在下载的这次会被系统掐断，回来要重试）
     @State private var retry = 0
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
+
+    private var wantsFullDetail: Bool {
+        scale > PreviewGestureLogic.resetZoomThreshold
+    }
+
+    private var targetCap: Int {
+        let pixelSize = CGSize(width: size.width * displayScale, height: size.height * displayScale)
+        let effectiveSize = (pixelSize.width > 0 && pixelSize.height > 0)
+            ? pixelSize
+            : ImageStore.shared.currentScreenPixelSize()
+        return ImageDecodeCapLogic.previewMaxPixel(
+            screenPixelSize: effectiveSize,
+            wantsFullDetail: wantsFullDetail
+        )
+    }
 
     var body: some View {
+        let cap = targetCap
         ZStack {
-            if let img = image ?? Self.image(session, wall) {
+            if let img = displayedImage(cap: cap) {
                 let fill = Self.prefersFill(img.size, in: size) != flipped
                 let s = Self.fitted(img.size, in: Self.box(size, fill: fill, insets: fitInsets), fill: fill)
                 let shift = fill ? 0 : (fitInsets.top - fitInsets.bottom) / 2
@@ -56,7 +77,7 @@ struct PreviewPage: View {
         .clipped()
         .overlay(alignment: .bottom) {
             // 离线、大图还没缓存，但缩略图在：先拿缩略图垫着，顺便说明一下（不然看着像糊了）
-            if tried, session.offline, bigImage == nil, thumbImage != nil {
+            if tried, session.offline, bigImage(cap: cap) == nil, thumbImage != nil {
                 Text("离线 · 大图尚未缓存，当前显示缩略图")
                     .font(.caption2)
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -64,22 +85,57 @@ struct PreviewPage: View {
                     .padding(.bottom, offlineHintBottom)
             }
         }
-        .task(id: wall.name + (session.offline ? "|offline" : "|online") + "|\(retry)") {
-            tried = false
-            if bigImage == nil {
-                image = await ImageStore.shared.load(session, wall.name, .image)
+        .task(id: "\(wall.name)|\(cap)|\(session.offline ? "offline" : "online")|\(retry)") {
+            let name = wall.name
+            if loadedName != name {
+                loadedName = nil
+                loadedCap = 0
+                image = nil
+            }
+            if loadedName == name, image != nil,
+               !ImageDecodeCapLogic.needsUpgrade(loadedCap: loadedCap, targetCap: cap) {
+                tried = true
+                return
+            }
+            if let hit = ImageStore.shared.cached(session, name, .image, maxPixel: cap) {
+                image = hit
+                loadedName = name
+                loadedCap = cap
+                tried = true
+                return
+            }
+            let upgrading = (loadedName == name && image != nil)
+            if !upgrading {
+                tried = false
+            }
+            let loaded = await ImageStore.shared.load(session, name, .image, maxPixel: cap)
+            guard !Task.isCancelled, wall.name == name else { return }
+            if let loaded {
+                image = loaded
+                loadedName = name
+                loadedCap = cap
+            } else if !upgrading {
+                image = nil
+                loadedName = nil
+                loadedCap = 0
             }
             tried = true
         }
         .onChange(of: scenePhase) { _, phase in
             // 切回前台：上次正在下载的话可能被系统掐断、落成「读不了这张图」，重试一次
-            if phase == .active, tried, bigImage == nil { retry += 1 }
+            if phase == .active, tried, bigImage(cap: targetCap) == nil { retry += 1 }
         }
     }
 
     /// 内存里或磁盘上的大图（离线时可能是上次看过的）。
-    private var bigImage: UIImage? {
-        image ?? ImageStore.shared.cached(session, wall.name, .image)
+    private func bigImage(cap: Int) -> UIImage? {
+        if loadedName == wall.name, let image { return image }
+        return ImageStore.shared.cached(session, wall.name, .image, maxPixel: cap)
+            ?? ImageStore.shared.cached(session, wall.name, .image)
+    }
+
+    private func displayedImage(cap: Int) -> UIImage? {
+        bigImage(cap: cap) ?? thumbImage
     }
 
     private var thumbImage: UIImage? {
