@@ -530,3 +530,66 @@ enum PrefetchPolicy {
         return nil
     }
 }
+
+/// 概览页「上一轮对比」卡片的纯数值比例与格式化计算（与桌面端口径一致，便于纯逻辑单元测试）。
+enum LastRunMetricsLogic {
+    /// 与上一轮重合率文字：有重复但不足 1% 显示 `<1%`，其余四舍五入取整。
+    static func overlapPercentText(fresh: Int, repeated: Int) -> String {
+        let f = max(0, fresh)
+        let r = max(0, repeated)
+        let total = f + r
+        guard total > 0, r > 0 else { return "0%" }
+        let pct = Double(r) / Double(total) * 100
+        if pct < 1 { return "<1%" }
+        return "\(Int(pct.rounded()))%"
+    }
+
+    /// 新更换占比（0...1）；总数为 0 时返回 0。
+    static func freshRatio(fresh: Int, repeated: Int) -> Double {
+        let f = max(0, fresh)
+        let r = max(0, repeated)
+        let total = f + r
+        guard total > 0 else { return 0 }
+        return Double(f) / Double(total)
+    }
+
+    /// 分段比例条两段宽度占比：两段均 > 0 时，对极小一段保底 `minVisibleFraction` 以保证视觉可见。
+    static func barFractions(
+        fresh: Int,
+        repeated: Int,
+        minVisibleFraction: Double = 0.045
+    ) -> (fresh: Double, repeated: Double) {
+        let f = max(0, fresh)
+        let r = max(0, repeated)
+        let total = f + r
+        guard total > 0 else { return (0, 0) }
+        if r == 0 { return (1, 0) }
+        if f == 0 { return (0, 1) }
+        let floorVal = min(max(minVisibleFraction, 0), 0.25)
+        let rawFresh = Double(f) / Double(total)
+        let clampedFresh = min(max(rawFresh, floorVal), 1 - floorVal)
+        return (clampedFresh, 1 - clampedFresh)
+    }
+
+    /// 目录覆盖率（0...1），自动夹紧在合法区间。
+    static func folderCoverageRatio(covered: Int, total: Int) -> Double {
+        guard total > 0, covered > 0 else { return 0 }
+        return min(max(Double(covered) / Double(total), 0), 1)
+    }
+
+    /// 目录覆盖率整数百分比文字。
+    static func folderCoveragePercentText(covered: Int, total: Int) -> String {
+        let pct = folderCoverageRatio(covered: covered, total: total) * 100
+        return "\(Int(pct.rounded()))%"
+    }
+
+    /// 固定中文时长格式（「1 分 13 秒」「2 分钟」「45 秒」），不受系统区域语言设置波动影响。
+    static func elapsedText(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        switch s {
+        case ..<60: return "\(s) 秒"
+        case ..<3600: return s % 60 == 0 ? "\(s / 60) 分钟" : "\(s / 60) 分 \(s % 60) 秒"
+        default: return "\(s / 3600) 小时 \(s % 3600 / 60) 分"
+        }
+    }
+}

@@ -358,6 +358,40 @@ private func testPrefetchPolicy() throws {
     try expect(PrefetchDeferReason.lowData.statusText == "低数据模式下已暂停自动缓存", "低数据提示文案错误")
 }
 
+private func testLastRunMetricsLogic() throws {
+    // 1. 重合率格式（与桌面端 overlapPercent 保持一致）
+    try expect(LastRunMetricsLogic.overlapPercentText(fresh: 0, repeated: 0) == "0%", "零总数重合率应为 0%")
+    try expect(LastRunMetricsLogic.overlapPercentText(fresh: 300, repeated: 0) == "0%", "无重复重合率应为 0%")
+    try expect(LastRunMetricsLogic.overlapPercentText(fresh: 299, repeated: 1) == "<1%", "不足 1% 应显示 <1%")
+    try expect(LastRunMetricsLogic.overlapPercentText(fresh: 288, repeated: 12) == "4%", "4% 重合率计算错误")
+    try expect(LastRunMetricsLogic.overlapPercentText(fresh: 0, repeated: 50) == "100%", "全部重复应为 100%")
+
+    // 2. 分段条宽度占比与极小段保底
+    let allFresh = LastRunMetricsLogic.barFractions(fresh: 300, repeated: 0)
+    try expect(allFresh.fresh == 1 && allFresh.repeated == 0, "全量新图占比应为 1/0")
+    let allRep = LastRunMetricsLogic.barFractions(fresh: 0, repeated: 20)
+    try expect(allRep.fresh == 0 && allRep.repeated == 1, "全量重复占比应为 0/1")
+    let tinyRep = LastRunMetricsLogic.barFractions(fresh: 399, repeated: 1, minVisibleFraction: 0.05)
+    try expect(abs(tinyRep.repeated - 0.05) < 0.0001 && abs(tinyRep.fresh - 0.95) < 0.0001, "极小重复段未保底最小宽度")
+    let tinyFresh = LastRunMetricsLogic.barFractions(fresh: 1, repeated: 399, minVisibleFraction: 0.05)
+    try expect(abs(tinyFresh.fresh - 0.05) < 0.0001 && abs(tinyFresh.repeated - 0.95) < 0.0001, "极小新换段未保底最小宽度")
+    let normal = LastRunMetricsLogic.barFractions(fresh: 240, repeated: 60, minVisibleFraction: 0.05)
+    try expect(abs(normal.fresh - 0.8) < 0.0001 && abs(normal.repeated - 0.2) < 0.0001, "常规占比计算错误")
+
+    // 3. 目录覆盖率与越界夹紧
+    try expect(LastRunMetricsLogic.folderCoverageRatio(covered: 0, total: 0) == 0, "零目录覆盖率应为 0")
+    try expect(abs(LastRunMetricsLogic.folderCoverageRatio(covered: 300, total: 415) - 300.0 / 415.0) < 0.0001, "目录覆盖率偏差")
+    try expect(LastRunMetricsLogic.folderCoverageRatio(covered: 500, total: 415) == 1, "目录覆盖率超过 1 应夹紧")
+    try expect(LastRunMetricsLogic.folderCoveragePercentText(covered: 300, total: 415) == "72%", "目录覆盖百分比文字错误")
+
+    // 4. 时长格式
+    try expect(LastRunMetricsLogic.elapsedText(0) == "0 秒", "0 秒格式错误")
+    try expect(LastRunMetricsLogic.elapsedText(45.4) == "45 秒", "秒级格式错误")
+    try expect(LastRunMetricsLogic.elapsedText(73) == "1 分 13 秒", "分秒格式错误")
+    try expect(LastRunMetricsLogic.elapsedText(120) == "2 分钟", "整分格式错误")
+    try expect(LastRunMetricsLogic.elapsedText(3900) == "1 小时 5 分", "小时格式错误")
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -371,6 +405,7 @@ struct IOSLogicTestMain {
             try testLocalJSONCodecAndZeroDates()
             try testPreviewGestureLogic()
             try testPrefetchPolicy()
+            try testLastRunMetricsLogic()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

@@ -1179,3 +1179,66 @@ func TestResultDetailIncludesExhaustedFoldersAndRotation(t *testing.T) {
 		t.Fatalf("远程快照应透传整库轮换进度: rotated=%d candidates=%d", snap.Rotated, snap.Candidates)
 	}
 }
+
+func TestLastRunStatsZeroValuesAndStatuses(t *testing.T) {
+	t.Parallel()
+	f := newHeadlessApp(t)
+	f.cfg.FilterAndSampleDirs = []string{"/tmp/filter"}
+	f.cfg.BalanceFirst = true
+	f.cfg.ArchiveEnabled = true
+	f.last = &runResult{
+		at: time.Now(),
+		sum: core.Summary{
+			Sort: core.SortResult{Deleted: 0, Skipped: 0, Simulated: false},
+			Copy: core.CopyResult{
+				Selected:       200,
+				Copied:         200,
+				PrevSelected:   200,
+				Repeated:       0,
+				LeafFolders:    100,
+				CoveredFolders: 90,
+				Archived:       0,
+			},
+			Elapsed: 12 * time.Second,
+		},
+	}
+
+	snap := f.remoteSnapshot()
+	if snap.Last == nil || snap.Last.Stats == nil {
+		t.Fatalf("成功运行应包含结构化 stats，实际 %+v", snap.Last)
+	}
+	st := snap.Last.Stats
+	if st.Compare == nil || st.Compare.Fresh != 200 || st.Compare.Repeated != 0 || st.Compare.Approx {
+		t.Fatalf("零重复对比统计异常: %+v", st.Compare)
+	}
+	if st.Filter == nil || st.Filter.Simulated || st.Filter.Count != 0 || st.Filter.Skipped != 0 {
+		t.Fatalf("零删除筛选统计异常: %+v", st.Filter)
+	}
+	if st.Folders == nil || st.Folders.Covered != 90 || st.Folders.Total != 100 || st.Folders.Exhausted != 0 {
+		t.Fatalf("目录覆盖统计异常: %+v", st.Folders)
+	}
+	if st.Archived == nil || *st.Archived != 0 {
+		t.Fatalf("开启归档但归档数为 0 时应保留指针值 0，实际 %v", st.Archived)
+	}
+
+	// 关闭筛选/平衡/归档且无上一轮可比时，stats 整体为 nil
+	f.cfg.FilterAndSampleDirs = nil
+	f.cfg.BalanceFirst = false
+	f.cfg.ArchiveEnabled = false
+	f.last.sum.Copy.PrevSelected = 0
+	if got := f.remoteSnapshot().Last.Stats; got != nil {
+		t.Fatalf("无任何可展示分组时 stats 应为 nil，实际 %+v", got)
+	}
+
+	// 中途停止与失败不下发 stats
+	f.cfg.BalanceFirst = true
+	f.last.sum.Copy.PrevSelected = 100
+	f.last.err = core.ErrCanceled
+	if got := f.remoteSnapshot().Last.Stats; got != nil {
+		t.Fatalf("stopped 状态不应下发 stats，实际 %+v", got)
+	}
+	f.last.err = core.ErrNoImages
+	if got := f.remoteSnapshot().Last.Stats; got != nil {
+		t.Fatalf("failed 状态不应下发 stats，实际 %+v", got)
+	}
+}

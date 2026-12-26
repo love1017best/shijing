@@ -72,6 +72,7 @@
 		E48D8E1F726C81B1CF91C390 /* OfflineMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2096EFEA0EAB82559959DE56 /* OfflineMode.swift */; };
 		ED3B0A4451922C1D686A69E1 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA83EAF792D5624EEA3CE11 /* Models.swift */; };
 		EEBAEEC1CB19F5885A3B7D08 /* WallPreviewChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B975A8ED3B736EB52565B8 /* WallPreviewChrome.swift */; };
+		EEF26E761226A879A59FDD96 /* LastRunCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76854D78164CB796732594F7 /* LastRunCard.swift */; };
 		F223669D3393FCDE9438804C /* MacListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15FB9144ACC689795E105A27 /* MacListView.swift */; };
 		F3413348AA26794612633F8A /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B664321E5DAC9977CDA08D4 /* Glass.swift */; };
 		FA26D14EF17F494A136AB86D /* PreviewAndLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 347AE6A7E0E3DBC5F85F397C /* PreviewAndLogicTests.swift */; };
@@ -147,6 +148,7 @@
 		6AC7C4670660D49C3BD8F942 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6B88ED75230843E7FF61E79A /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
 		757AF2CFC3B6F7F905A10691 /* SlideshowChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowChrome.swift; sourceTree = "<group>"; };
+		76854D78164CB796732594F7 /* LastRunCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LastRunCard.swift; sourceTree = "<group>"; };
 		83240B9AEFA6986C25B369E4 /* ImageStore+Prefetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ImageStore+Prefetch.swift"; sourceTree = "<group>"; };
 		86B975A8ED3B736EB52565B8 /* WallPreviewChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallPreviewChrome.swift; sourceTree = "<group>"; };
 		910C0E6B6E878D4E095EBB5F /* RemoteSession+Queue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteSession+Queue.swift"; sourceTree = "<group>"; };
@@ -241,6 +243,7 @@
 				1F4072400DAF280B70CD407C /* ImageStore+Disk.swift */,
 				83240B9AEFA6986C25B369E4 /* ImageStore+Prefetch.swift */,
 				6AC7C4670660D49C3BD8F942 /* Info.plist */,
+				76854D78164CB796732594F7 /* LastRunCard.swift */,
 				15FB9144ACC689795E105A27 /* MacListView.swift */,
 				35DC7F350FCE1CDCB2B87F36 /* MacStore.swift */,
 				E889EE0A5B2F87C3F2A883F6 /* OfflineCacheSection.swift */,
@@ -430,6 +433,7 @@
 				9D0938E0B664D40BA4D3694E /* ImageStore+Prefetch.swift in Sources */,
 				D7E126223CA530FF96744B6D /* ImageStore.swift in Sources */,
 				CB821EEC8C60F998A6F25950 /* Intents.swift in Sources */,
+				EEF26E761226A879A59FDD96 /* LastRunCard.swift in Sources */,
 				F223669D3393FCDE9438804C /* MacListView.swift in Sources */,
 				A2AFF9E185F4042964AB8AFF /* MacRelocator.swift in Sources */,
 				DA6264799C3CF66C5F9F9994 /* MacStore.swift in Sources */,

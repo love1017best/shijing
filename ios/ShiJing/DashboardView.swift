@@ -96,37 +96,53 @@ struct DashboardView: View {
         if case .unpaired = session.connection {
             ConnectionFallback(session: session) { store.remove(session.macID) }
         } else if let dash = session.dashboardSlice {
-            switch layoutMode {
-            case .wide:
-                wideLayout(dash)
-            case .compactWide:
-                compactWideLayout(dash)
-            case .stacked:
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-demoLastRun") {
                 List {
-                    connectionSection
-                    Section {
-                        heroCard(dash, wide: false)
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
-                    }
-                    signingSection
-                    pendingSection
-                    wallsSection(rows: 3)
-                    ProfilesSection(
-                        session: session,
-                        profiles: dash.profiles,
-                        activeProfile: dash.activeProfile,
-                        activeProfileModified: dash.activeProfileModified,
-                        presets: dash.minPresets,
-                        running: dash.running
-                    )
                     lastRunSection(dash.last)
                     overviewSection(dash)
                 }
                 .contentWidthCap(max: 680)
+            } else {
+                dashboardBody(dash)
             }
+            #else
+            dashboardBody(dash)
+            #endif
         } else {
             ConnectionFallback(session: session)
+        }
+    }
+
+    @ViewBuilder private func dashboardBody(_ dash: RemoteSession.DashboardSlice) -> some View {
+        switch layoutMode {
+        case .wide:
+            wideLayout(dash)
+        case .compactWide:
+            compactWideLayout(dash)
+        case .stacked:
+            List {
+                connectionSection
+                Section {
+                    heroCard(dash, wide: false)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                signingSection
+                pendingSection
+                wallsSection(rows: 3)
+                ProfilesSection(
+                    session: session,
+                    profiles: dash.profiles,
+                    activeProfile: dash.activeProfile,
+                    activeProfileModified: dash.activeProfileModified,
+                    presets: dash.minPresets,
+                    running: dash.running
+                )
+                lastRunSection(dash.last)
+                overviewSection(dash)
+            }
+            .contentWidthCap(max: 680)
         }
     }
 
@@ -464,53 +480,16 @@ struct DashboardView: View {
 
     @ViewBuilder private func lastRunSection(_ last: LastRun?) -> some View {
         if let l = last {
-            let style = lastStyle(l)
             Section("上一轮对比") {
-                // 换上了几张、什么时候换的，横幅卡上已经写了；这里只列时间和对比出来的指标
-                HStack(spacing: 8) {
-                    Image(systemName: style.icon).foregroundStyle(style.color)
-                    if l.at > 0 {
-                        Text(l.date, format: .dateTime.month().day().hour().minute())
-                            .font(.subheadline)
-                    } else {
-                        Text(style.text).font(.subheadline)
-                    }
-                    Spacer()
-                    if l.status != "ok", l.at > 0 {
-                        Text(style.text).font(.footnote).foregroundStyle(style.color)
-                    }
-                }
-                if let e = l.error, l.status == "failed" {
-                    Text(e).font(.callout).foregroundStyle(.red)
-                }
-                if let d = l.detail, !d.isEmpty {
-                    Text(d).font(.callout).foregroundStyle(.secondary)
-                }
-                if l.failed > 0 {
-                    LabeledContent("复制失败", value: "\(l.failed) 张")
-                }
-                LabeledContent("用时", value: Self.elapsedText(l.elapsed))
+                LastRunCard(last: l)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
             }
         }
     }
 
     /// 「1 分 13 秒」这种格式（系统的时长格式随系统语言变化，固定为中文更稳妥）。
     static func elapsedText(_ seconds: Double) -> String {
-        let s = Int(seconds.rounded())
-        switch s {
-        case ..<60: return "\(s) 秒"
-        case ..<3600: return s % 60 == 0 ? "\(s / 60) 分钟" : "\(s / 60) 分 \(s % 60) 秒"
-        default: return "\(s / 3600) 小时 \(s % 3600 / 60) 分"
-        }
-    }
-
-    /// 「上一轮对比」那一行的图标、颜色和右侧说法：同一个 status 只在这里分一次。
-    private func lastStyle(_ l: LastRun) -> (icon: String, color: Color, text: String) {
-        switch l.status {
-        case "ok": ("checkmark.circle.fill", .green, "")
-        case "stopped": ("stop.circle.fill", .secondary, l.copied > 0 ? "中途停止，已更换 \(l.copied) 张" : "中途停止")
-        default: ("exclamationmark.triangle.fill", .red, "未完成更换")
-        }
+        LastRunMetricsLogic.elapsedText(seconds)
     }
 
     private func overviewSection(_ s: RemoteSession.DashboardSlice) -> some View {

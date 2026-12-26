@@ -458,4 +458,31 @@ final class PreviewAndLogicTests: XCTestCase {
         defaults.set(true, forKey: WallPreview.swipeHapticsKey)
         XCTAssertTrue(WallPreview.isSwipeHapticsEnabled(in: defaults))
     }
+
+    func testLastRunMetricsAndDecoding() throws {
+        // 1. 兼容旧版桌面端 JSON（不含 stats 字段）
+        let legacyJSON = Data(#"{"at":1700000000,"status":"ok","selected":300,"copied":300,"failed":0,"elapsed":73,"brief":"重合 4%","detail":"旧版明细"}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let legacy = try decoder.decode(LastRun.self, from: legacyJSON)
+        XCTAssertNil(legacy.stats)
+        XCTAssertEqual(legacy.detail, "旧版明细")
+
+        // 2. 新版结构化 stats 完整解码
+        let modernJSON = Data(#"{"at":1700000000,"status":"ok","selected":300,"copied":300,"failed":0,"elapsed":73,"stats":{"compare":{"fresh":288,"repeated":12,"approx":false},"filter":{"simulated":true,"count":5,"skipped":18},"folders":{"covered":300,"total":415,"exhausted":42},"archived":300}}"#.utf8)
+        let modern = try decoder.decode(LastRun.self, from: modernJSON)
+        let stats = try XCTUnwrap(modern.stats)
+        XCTAssertEqual(stats.compare, LastRunStats.Compare(fresh: 288, repeated: 12, approx: false))
+        XCTAssertEqual(stats.filter, LastRunStats.Filter(simulated: true, count: 5, skipped: 18))
+        XCTAssertEqual(stats.folders, LastRunStats.Folders(covered: 300, total: 415, exhausted: 42))
+        XCTAssertEqual(stats.archived, 300)
+
+        // 3. 数值与时长格式化
+        XCTAssertEqual(LastRunMetricsLogic.overlapPercentText(fresh: 299, repeated: 1), "<1%")
+        XCTAssertEqual(LastRunMetricsLogic.overlapPercentText(fresh: 288, repeated: 12), "4%")
+        let tiny = LastRunMetricsLogic.barFractions(fresh: 399, repeated: 1, minVisibleFraction: 0.045)
+        XCTAssertEqual(tiny.repeated, 0.045, accuracy: 0.0001)
+        XCTAssertEqual(LastRunMetricsLogic.folderCoveragePercentText(covered: 300, total: 415), "72%")
+        XCTAssertEqual(DashboardView.elapsedText(73), "1 分 13 秒")
+    }
 }

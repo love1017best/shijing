@@ -225,15 +225,45 @@ type remoteDir struct {
 }
 
 type remoteLast struct {
-	At       int64   `json:"at"`     // Unix 秒（手机端解析起来最省事）
-	Status   string  `json:"status"` // ok / stopped / failed
-	Error    string  `json:"error,omitempty"`
-	Selected int     `json:"selected"`
-	Copied   int     `json:"copied"`
-	Failed   int     `json:"failed"`
-	Elapsed  float64 `json:"elapsed"` // 秒
-	Brief    string  `json:"brief,omitempty"`
-	Detail   string  `json:"detail,omitempty"`
+	At       int64            `json:"at"`     // Unix 秒（手机端解析起来最省事）
+	Status   string           `json:"status"` // ok / stopped / failed
+	Error    string           `json:"error,omitempty"`
+	Selected int              `json:"selected"`
+	Copied   int              `json:"copied"`
+	Failed   int              `json:"failed"`
+	Elapsed  float64          `json:"elapsed"` // 秒
+	Brief    string           `json:"brief,omitempty"`
+	Detail   string           `json:"detail,omitempty"`
+	Stats    *remoteLastStats `json:"stats,omitempty"`
+}
+
+// remoteLastStats 是上一轮成功运行的结构化对比与执行指标（按配置和是否有可比数据按组下发）。
+type remoteLastStats struct {
+	Compare  *remoteLastCompare `json:"compare,omitempty"`
+	Filter   *remoteLastFilter  `json:"filter,omitempty"`
+	Folders  *remoteLastFolders `json:"folders,omitempty"`
+	Archived *int               `json:"archived,omitempty"`
+}
+
+// remoteLastCompare 是本轮与上一轮壁纸的新旧对比。
+type remoteLastCompare struct {
+	Fresh    int  `json:"fresh"`
+	Repeated int  `json:"repeated"`
+	Approx   bool `json:"approx"` // 缺少上一轮原图记录，按文件名近似对比
+}
+
+// remoteLastFilter 是筛选阶段的清理或模拟结果。
+type remoteLastFilter struct {
+	Simulated bool `json:"simulated"`
+	Count     int  `json:"count"`   // 真删为已删除张数，模拟为不合格张数
+	Skipped   int  `json:"skipped"` // 增量模式下未变化而跳过的文件夹数
+}
+
+// remoteLastFolders 是平衡采样覆盖叶子文件夹的情况。
+type remoteLastFolders struct {
+	Covered   int `json:"covered"`
+	Total     int `json:"total"`
+	Exhausted int `json:"exhausted"` // 优先未更换时本轮已全部轮完而被跳过的文件夹数
 }
 
 var stageIDs = []string{"filter", "scan", "copy", "refresh"}
@@ -294,7 +324,7 @@ func (a *app) remoteSnapshot() remoteState {
 		case l.err != nil:
 			rl.Status, rl.Error = "failed", l.err.Error()
 		default:
-			rl.Brief, rl.Detail = a.resultBrief(), a.resultDetail()
+			rl.Brief, rl.Detail, rl.Stats = a.resultBrief(), a.resultDetail(), a.lastRunStats()
 		}
 		s.Last = rl
 	}

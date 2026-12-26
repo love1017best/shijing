@@ -27,9 +27,7 @@ extension RemoteSession {
             runDelete: true, rejected: 3, deleted: 3, deleteFailed: 0,
             blocked: nil, unmounted: 0, willDelete: true,
             deleteNote: "此操作会删除图库中的不合格原图：会检查「筛选 + 采样」中的 2 个目录，删除竖屏、正方形和低于 3840×2160 的图片，不可撤销。",
-            last: running ? nil : LastRun(at: now - 3600, status: "ok", error: nil, selected: 300, copied: 300, failed: 0,
-                                         elapsed: 73, brief: "重合 4% · 删 3 张",
-                                         detail: "和上一轮相比：新更换 288 张，重复 12 张（重合率 4%）\n筛选删除 3 张\n覆盖 300 / 415 个文件夹（另有 42 个本轮已轮完）\n整库轮换进度：15,034 / 28,305 张（53%）"),
+            last: running ? nil : demoLastRun(now: now),
             nextAuto: now + 6 * 3600, wallpapers: 300, wallsRev: "demo", dest: "~/Pictures/Wallpapers0", sampleCount: 300, libraryDirs: 3,
             rotated: 15034, candidates: 28305)
         s.state?.settings = RemoteSettings(
@@ -108,6 +106,61 @@ extension RemoteSession {
             ImageStore.shared.demo = true
         }
         return s
+    }
+
+    /// 构造「上一轮对比」的演示数据，支持通过启动参数切换不同状态供模拟器验收。
+    private static func demoLastRun(now: Double) -> LastRun {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-demoLastRunFailed") {
+            return LastRun(
+                at: now - 1800, status: "failed",
+                error: "未找到符合条件的图片文件（源目录可能未挂载）；目标目录未被改动",
+                selected: 0, copied: 0, failed: 0, elapsed: 4, brief: nil, detail: nil, stats: nil
+            )
+        }
+        if args.contains("-demoLastRunStopped") {
+            return LastRun(
+                at: now - 2400, status: "stopped", error: nil,
+                selected: 300, copied: 112, failed: 0, elapsed: 31, brief: nil, detail: nil, stats: nil
+            )
+        }
+        if args.contains("-demoLastRunFirst") {
+            return LastRun(
+                at: now - 3600, status: "ok", error: nil,
+                selected: 300, copied: 300, failed: 0, elapsed: 64,
+                brief: "删 0 张", detail: nil,
+                stats: LastRunStats(
+                    compare: nil,
+                    filter: .init(simulated: false, count: 0, skipped: 18),
+                    folders: .init(covered: 295, total: 415, exhausted: 0),
+                    archived: nil
+                )
+            )
+        }
+        if args.contains("-demoLastRunSim") {
+            return LastRun(
+                at: now - 3600, status: "ok", error: nil,
+                selected: 300, copied: 298, failed: 2, elapsed: 85,
+                brief: "重合 12% · 5 张不合格", detail: nil,
+                stats: LastRunStats(
+                    compare: .init(fresh: 264, repeated: 36, approx: true),
+                    filter: .init(simulated: true, count: 5, skipped: 24),
+                    folders: .init(covered: 280, total: 415, exhausted: 16),
+                    archived: 298
+                )
+            )
+        }
+        return LastRun(
+            at: now - 3600, status: "ok", error: nil, selected: 300, copied: 300, failed: 0,
+            elapsed: 73, brief: "重合 4% · 删 3 张",
+            detail: "和上一轮相比：新更换 288 张，重复 12 张（重合率 4%）\n筛选删除 3 张\n覆盖 300 / 415 个文件夹（另有 42 个本轮已轮完）\n整库轮换进度：15,034 / 28,305 张（53%）",
+            stats: LastRunStats(
+                compare: .init(fresh: 288, repeated: 12, approx: false),
+                filter: .init(simulated: false, count: 3, skipped: 18),
+                folders: .init(covered: 300, total: 415, exhausted: 42),
+                archived: args.contains("-demoLastRunArchive") ? 300 : nil
+            )
+        )
     }
 }
 

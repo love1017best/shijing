@@ -131,6 +131,32 @@ struct ResolutionPreset: Codable, Equatable, Hashable {
     var h: Int
 }
 
+/// 上一轮成功运行的结构化对比与执行指标（与 desktop/remotesnap.go 的 remoteLastStats 对应）。
+struct LastRunStats: Codable, Equatable {
+    struct Compare: Codable, Equatable {
+        var fresh: Int
+        var repeated: Int
+        var approx: Bool
+    }
+
+    struct Filter: Codable, Equatable {
+        var simulated: Bool
+        var count: Int
+        var skipped: Int
+    }
+
+    struct Folders: Codable, Equatable {
+        var covered: Int
+        var total: Int
+        var exhausted: Int
+    }
+
+    var compare: Compare? = nil
+    var filter: Filter? = nil
+    var folders: Folders? = nil
+    var archived: Int? = nil
+}
+
 struct LastRun: Codable, Equatable {
     var at: Double
     /// ok / stopped / failed
@@ -142,6 +168,7 @@ struct LastRun: Codable, Equatable {
     var elapsed: Double
     var brief: String?
     var detail: String?
+    var stats: LastRunStats? = nil
 
     var date: Date { Date(timeIntervalSince1970: at) }
 }

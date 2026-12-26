@@ -36,31 +36,74 @@ func (a *app) resultBrief() string {
 	return strings.Join(parts, " · ")
 }
 
-// resultDetail 是完整的结果说明，鼠标停在「上次运行」上时显示。
-func (a *app) resultDetail() string {
+// lastRunStats 提取上一轮运行的结构化对比与执行指标；resultDetail 与遥控快照共用同一套判定条件。
+func (a *app) lastRunStats() *remoteLastStats {
+	if a.last == nil {
+		return nil
+	}
 	s := a.last.sum
-	var parts []string
+	st := &remoteLastStats{}
 	if c := s.Copy; c.PrevSelected > 0 {
-		parts = append(parts, fmt.Sprintf("和上一轮相比：新更换 %d 张，重复 %d 张（重合率 %s）",
-			c.Selected-c.Repeated, c.Repeated, overlapPercent(c)))
-		if c.PrevByName {
-			parts = append(parts, "（缺少上一轮记录，按文件名近似对比）")
+		st.Compare = &remoteLastCompare{
+			Fresh:    max(0, c.Selected-c.Repeated),
+			Repeated: c.Repeated,
+			Approx:   c.PrevByName,
 		}
 	}
 	if len(a.cfg.FilterAndSampleDirs) > 0 {
+		cnt := s.Sort.Deleted
 		if s.Sort.Simulated {
-			parts = append(parts, fmt.Sprintf("模拟筛选：%d 张不合格（未删除）", s.Sort.Rejected))
-		} else {
-			parts = append(parts, fmt.Sprintf("筛选删除 %d 张", s.Sort.Deleted))
+			cnt = s.Sort.Rejected
 		}
-		if s.Sort.Skipped > 0 {
-			parts = append(parts, fmt.Sprintf("跳过 %d 个没变化的文件夹", s.Sort.Skipped))
+		st.Filter = &remoteLastFilter{
+			Simulated: s.Sort.Simulated,
+			Count:     cnt,
+			Skipped:   s.Sort.Skipped,
 		}
 	}
 	if s.Copy.LeafFolders > 0 && a.cfg.BalanceFirst {
-		line := fmt.Sprintf("覆盖 %d / %d 个文件夹", s.Copy.CoveredFolders, s.Copy.LeafFolders)
-		if s.Copy.ExhaustedFolders > 0 {
-			line += fmt.Sprintf("（另有 %d 个本轮已轮完）", s.Copy.ExhaustedFolders)
+		st.Folders = &remoteLastFolders{
+			Covered:   s.Copy.CoveredFolders,
+			Total:     s.Copy.LeafFolders,
+			Exhausted: s.Copy.ExhaustedFolders,
+		}
+	}
+	if a.cfg.ArchiveEnabled {
+		archived := s.Copy.Archived
+		st.Archived = &archived
+	}
+	if st.Compare == nil && st.Filter == nil && st.Folders == nil && st.Archived == nil {
+		return nil
+	}
+	return st
+}
+
+// resultDetail 是完整的结果说明，鼠标停在「上次运行」上时显示。
+func (a *app) resultDetail() string {
+	s := a.last.sum
+	st := a.lastRunStats()
+	var parts []string
+	if st != nil && st.Compare != nil {
+		parts = append(parts, fmt.Sprintf("和上一轮相比：新更换 %d 张，重复 %d 张（重合率 %s）",
+			st.Compare.Fresh, st.Compare.Repeated, overlapPercent(s.Copy)))
+		if st.Compare.Approx {
+			parts = append(parts, "（缺少上一轮记录，按文件名近似对比）")
+		}
+	}
+	if st != nil && st.Filter != nil {
+		if st.Filter.Simulated {
+			parts = append(parts, fmt.Sprintf("模拟筛选：%d 张不合格（未删除）", st.Filter.Count))
+		} else {
+			parts = append(parts, fmt.Sprintf("筛选删除 %d 张", st.Filter.Count))
+		}
+		if st.Filter.Skipped > 0 {
+			parts = append(parts, fmt.Sprintf("跳过 %d 个没变化的文件夹", st.Filter.Skipped))
+		}
+	}
+	if st != nil && st.Folders != nil {
+		line := fmt.Sprintf("覆盖 %d / %d 个文件夹", st.Folders.Covered, st.Folders.Total)
+		if st.Folders.Exhausted > 0 {
+			line += fmt.Sprintf("（另有 %d 个本轮已轮完）", st.Folders.Exhausted)
 		}
 		parts = append(parts, line)
 	}
@@ -72,8 +115,8 @@ func (a *app) resultDetail() string {
 		}
 		parts = append(parts, line)
 	}
-	if a.cfg.ArchiveEnabled {
-		parts = append(parts, fmt.Sprintf("归档 %d 张", s.Copy.Archived))
+	if st != nil && st.Archived != nil {
+		parts = append(parts, fmt.Sprintf("归档 %d 张", *st.Archived))
 	}
 	parts = append(parts, fmt.Sprintf("%s 完成，用时 %.0f 秒", formatShortTime(a.last.at, time.Now()), s.Elapsed.Seconds()))
 	return strings.Join(parts, "\n")

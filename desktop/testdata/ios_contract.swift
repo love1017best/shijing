@@ -86,6 +86,14 @@ private func runSchemaMode(dir: URL) throws {
     )
     let last = try unwrap(full.last, "RemoteState.last 为空")
     try check(last.error != nil && last.brief != nil && last.detail != nil, "LastRun 可选字段缺失")
+    let lastStats = try unwrap(last.stats, "LastRun.stats 为空")
+    try check(
+        lastStats.compare?.fresh == 8 && lastStats.compare?.repeated == 2 && lastStats.compare?.approx == true &&
+        lastStats.filter?.simulated == false && lastStats.filter?.count == 3 && lastStats.filter?.skipped == 12 &&
+        lastStats.folders?.covered == 8 && lastStats.folders?.total == 20 && lastStats.folders?.exhausted == 4 &&
+        lastStats.archived == 9,
+        "LastRun.stats 字段值异常: \(lastStats)"
+    )
     let set = try unwrap(full.settings, "RemoteState.settings 为空")
     try check(
         set.balanceFirst != nil && set.incremental != nil && set.mode != nil &&

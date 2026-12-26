@@ -95,6 +95,12 @@ func TestIOSContract(t *testing.T) {
 				Elapsed:  2.5,
 				Brief:    "已换 9 张",
 				Detail:   "跳过 1 张无法读取的图片",
+				Stats: &remoteLastStats{
+					Compare:  &remoteLastCompare{Fresh: 8, Repeated: 2, Approx: true},
+					Filter:   &remoteLastFilter{Simulated: false, Count: 3, Skipped: 12},
+					Folders:  &remoteLastFolders{Covered: 8, Total: 20, Exhausted: 4},
+					Archived: func() *int { n := 9; return &n }(),
+				},
 			},
 			NextAuto:   1700086400,
 			Wallpapers: 3,
