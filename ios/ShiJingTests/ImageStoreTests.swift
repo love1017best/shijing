@@ -118,4 +118,57 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertGreaterThan(blurred?.size.width ?? 0, 0)
         XCTAssertGreaterThan(blurred?.size.height ?? 0, 0)
     }
+
+    private static func makePixelPNG(width: Int, height: Int, color: UIColor) -> Data {
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: fmt)
+        return renderer.image { ctx in
+            color.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }.pngData() ?? Data()
+    }
+
+    func testDownsampleDiskFileAndDataCapsLargeImagesWithoutUpscaling() async {
+        let macID = freshMacID()
+        let bigData = Self.makePixelPNG(width: 1600, height: 900, color: .systemTeal)
+        let smallData = Self.makePixelPNG(width: 120, height: 80, color: .systemOrange)
+
+        ImageStore.writeDisk(macID, "big.jpg", .image, bigData)
+        ImageStore.writeDisk(macID, "small.jpg", .image, smallData)
+
+        guard let bigURL = ImageStore.diskFile(macID, "big.jpg", .image),
+              let smallURL = ImageStore.diskFile(macID, "small.jpg", .image) else {
+            return XCTFail("无法定位磁盘缓存文件路径")
+        }
+
+        // 磁盘直解按 maxPixel 下采样
+        let downDisk = ImageStore.decodeDiskFile(bigURL, maxPixel: 800)
+        XCTAssertNotNil(downDisk)
+        XCTAssertEqual(Int(downDisk?.size.width ?? 0), 800)
+        XCTAssertEqual(Int(downDisk?.size.height ?? 0), 450)
+
+        // 小图不应被放大
+        let keepSmall = ImageStore.decodeDiskFile(smallURL, maxPixel: 800)
+        XCTAssertNotNil(keepSmall)
+        XCTAssertEqual(Int(keepSmall?.size.width ?? 0), 120)
+        XCTAssertEqual(Int(keepSmall?.size.height ?? 0), 80)
+
+        // 内存 Data 下采样解码同样按上限裁剪
+        let downData = ImageStore.decode(bigData, maxPixel: 600)
+        XCTAssertNotNil(downData)
+        XCTAssertEqual(Int(downData?.size.width ?? 0), 600)
+        XCTAssertEqual(Int(downData?.size.height ?? 0), 338)
+
+        // 离线 load 直接命中磁盘文件解码且不触发网络请求
+        let mac = TestFixtures.makeMac(id: UUID(uuidString: macID) ?? UUID())
+        let session = RemoteSession(mac: mac, store: MacStore())
+        session.connection = .offline("离线测试")
+        let sessionMacID = mac.id.uuidString
+        testMacIDs.append(sessionMacID)
+        ImageStore.writeDisk(sessionMacID, "offline.jpg", .image, bigData)
+        let loaded = await ImageStore.shared.load(session, "offline.jpg", .image)
+        XCTAssertNotNil(loaded)
+        XCTAssertNotNil(ImageStore.shared.cached(session, "offline.jpg", .image))
+    }
 }

@@ -203,6 +203,7 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 	}
 	var scanned []dirScan
 	var checkIdxs []int
+	var sampleScopes []scannedScope
 	seen := 0
 	for _, item := range uniqueSources {
 		src := item.raw
@@ -252,7 +253,9 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 		if st, err := os.Stat(src); err != nil || !st.IsDir() {
 			continue
 		}
+		srcVisited := false
 		walkStopSkip(src, skipFn, stop, func(root string, dirs, files []string) {
+			srcVisited = true
 			seen++
 			if onDir != nil {
 				onDir(seen)
@@ -270,18 +273,28 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 				scanned = append(scanned, d)
 			}
 		})
+		if !stopped() && needCheck && srcVisited {
+			sampleScopes = append(sampleScopes, scannedScope{root: item.resolved, skips: nested})
+		}
 	}
 	if stopped() {
 		return imagePool{}
 	}
 
-	useCache := incremental && stateFile != "" && len(checkIdxs) > 0
+	useCache := incremental && stateFile != "" && (len(checkIdxs) > 0 || len(sampleScopes) > 0)
 	var state sorterState
 	stateDirty := false
 	sigs := make([]string, len(scanned))
 	cachedHit := make([]bool, len(scanned))
 	cachedRejected := make([]map[string]bool, len(scanned))
+	fileCachedPass := make([][]int8, len(scanned))
+	var metas [][]imgMeta
+	dPosByIdx := make([]int, len(scanned))
+	for i := range dPosByIdx {
+		dPosByIdx[i] = -1
+	}
 
+	var toCheck []string
 	if useCache {
 		state = loadState(stateFile)
 		th := thresholds{MinWidth: minW, MinHeight: minH, Rules: verdictRules}
@@ -291,68 +304,125 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 			}
 			state = sorterState{Thresholds: &th}
 		}
-		// 把所有仅采样目录的图片展平后统一并发 Lstat，避免少量大目录退化为串行 SMB RTT
-		type statJob struct {
-			dPos int
-			iPos int
-			path string
-		}
-		metas := make([][]imgMeta, len(checkIdxs))
-		var totalImgs int
-		for dPos, idx := range checkIdxs {
-			n := len(scanned[idx].imgs)
-			metas[dPos] = make([]imgMeta, n)
-			totalImgs += n
-		}
-		jobs := make([]statJob, 0, totalImgs)
-		for dPos, idx := range checkIdxs {
-			for iPos, img := range scanned[idx].imgs {
-				jobs = append(jobs, statJob{dPos: dPos, iPos: iPos, path: img.path})
+		if len(checkIdxs) > 0 {
+			// 把所有仅采样目录的图片展平后统一并发 Lstat，避免少量大目录退化为串行 SMB RTT
+			type statJob struct {
+				dPos int
+				iPos int
+				path string
 			}
-		}
-		parallelForStop(len(jobs), metaWorkers, stop, func(n int) {
-			j := jobs[n]
-			if info, err := os.Lstat(j.path); err == nil {
-				metas[j.dPos][j.iPos] = imgMeta{size: info.Size(), mtime: info.ModTime().UnixNano(), ok: true}
+			metas = make([][]imgMeta, len(checkIdxs))
+			var totalImgs int
+			for dPos, idx := range checkIdxs {
+				dPosByIdx[idx] = dPos
+				n := len(scanned[idx].imgs)
+				metas[dPos] = make([]imgMeta, n)
+				totalImgs += n
 			}
-		})
-		if stopped() {
-			return imagePool{}
-		}
-		for dPos, idx := range checkIdxs {
-			sigs[idx] = hashImagesMeta(scanned[idx].imgs, metas[dPos])
-		}
-		hits := 0
-		for _, idx := range checkIdxs {
-			d := scanned[idx]
-			sig := sigs[idx]
-			if sig == "" {
-				continue
-			}
-			if entry, ok := state.SampleCache[d.root]; ok && entry.Sig == sig {
-				cachedHit[idx] = true
-				hits++
-				if len(entry.Rejected) > 0 {
-					m := make(map[string]bool, len(entry.Rejected))
-					for _, name := range entry.Rejected {
-						m[name] = true
-					}
-					cachedRejected[idx] = m
+			jobs := make([]statJob, 0, totalImgs)
+			for dPos, idx := range checkIdxs {
+				for iPos, img := range scanned[idx].imgs {
+					jobs = append(jobs, statJob{dPos: dPos, iPos: iPos, path: img.path})
 				}
 			}
+			parallelForStop(len(jobs), metaWorkers, stop, func(n int) {
+				j := jobs[n]
+				if info, err := os.Lstat(j.path); err == nil {
+					metas[j.dPos][j.iPos] = imgMeta{size: info.Size(), mtime: info.ModTime().UnixNano(), ok: true}
+				}
+			})
+			if stopped() {
+				return imagePool{}
+			}
+			for dPos, idx := range checkIdxs {
+				sigs[idx] = hashImagesMeta(scanned[idx].imgs, metas[dPos])
+			}
+			dirHits := 0
+			partialFileHits := 0
+			partialFileTotal := 0
+			for dPos, idx := range checkIdxs {
+				d := scanned[idx]
+				sig := sigs[idx]
+				entry, hasEntry := state.SampleCache[d.root]
+				if hasEntry && sig != "" && entry.Sig == sig {
+					cachedHit[idx] = true
+					dirHits++
+					if len(entry.Rejected) > 0 {
+						m := make(map[string]bool, len(entry.Rejected))
+						for _, name := range entry.Rejected {
+							m[name] = true
+						}
+						cachedRejected[idx] = m
+					}
+					// 旧版目录级缓存平滑补齐文件级条目（0 次额外文件头读取）
+					if len(entry.Files) == 0 {
+						files := make(map[string]sampleFileCache, len(d.imgs))
+						for iPos, img := range d.imgs {
+							meta := metas[dPos][iPos]
+							if !meta.ok {
+								continue
+							}
+							name := filepath.Base(img.path)
+							files[name] = sampleFileCache{
+								Size:     meta.size,
+								Mtime:    meta.mtime,
+								Rejected: cachedRejected[idx][name],
+							}
+						}
+						if len(files) > 0 {
+							entry.Files = files
+							if state.SampleCache == nil {
+								state.SampleCache = map[string]sampleDirCache{}
+							}
+							state.SampleCache[d.root] = entry
+							stateDirty = true
+						}
+					}
+					continue
+				}
+				// 目录有增删改时，按文件级 (size, mtime) 复用未变化图片的判定结果，只重检新增或改动的文件
+				if hasEntry && len(entry.Files) > 0 {
+					status := make([]int8, len(d.imgs))
+					dirFileHits := 0
+					for iPos, img := range d.imgs {
+						meta := metas[dPos][iPos]
+						name := filepath.Base(img.path)
+						if meta.ok {
+							if fc, ok := entry.Files[name]; ok && fc.Size == meta.size && fc.Mtime == meta.mtime {
+								if fc.Rejected {
+									status[iPos] = -1
+								} else {
+									status[iPos] = 1
+								}
+								dirFileHits++
+								continue
+							}
+						}
+						toCheck = append(toCheck, img.path)
+					}
+					fileCachedPass[idx] = status
+					if dirFileHits > 0 {
+						partialFileHits += dirFileHits
+						partialFileTotal += len(d.imgs)
+					}
+					continue
+				}
+				for _, img := range d.imgs {
+					toCheck = append(toCheck, img.path)
+				}
+			}
+			if dirHits > 0 && logf != nil {
+				logf("   ⏭️ 仅采样目录缓存命中 %d/%d 个文件夹", dirHits, len(checkIdxs))
+			}
+			if partialFileHits > 0 && logf != nil {
+				logf("   ⏭️ 仅采样目录文件级复用 %d/%d 张图片（重检 %d 张）", partialFileHits, partialFileTotal, partialFileTotal-partialFileHits)
+			}
 		}
-		if hits > 0 && logf != nil {
-			logf("   ⏭️ 仅采样目录缓存命中 %d/%d 个文件夹", hits, len(checkIdxs))
-		}
-	}
-
-	var toCheck []string
-	for _, idx := range checkIdxs {
-		if cachedHit[idx] {
-			continue
-		}
-		for _, img := range scanned[idx].imgs {
-			toCheck = append(toCheck, img.path)
+	} else {
+		for _, idx := range checkIdxs {
+			for _, img := range scanned[idx].imgs {
+				toCheck = append(toCheck, img.path)
+			}
 		}
 	}
 
@@ -369,19 +439,35 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 	for idx, d := range scanned {
 		var here []sourceImage
 		var rejectedNames []string
-		for _, img := range d.imgs {
+		var nextFiles map[string]sampleFileCache
+		dPos := dPosByIdx[idx]
+		if useCache && d.check && !cachedHit[idx] && dPos >= 0 {
+			nextFiles = make(map[string]sampleFileCache, len(d.imgs))
+		}
+		for iPos, img := range d.imgs {
 			if d.check {
+				name := filepath.Base(img.path)
+				var pass bool
 				if cachedHit[idx] {
-					if cachedRejected[idx][filepath.Base(img.path)] {
-						continue
-					}
+					pass = !cachedRejected[idx][name]
+				} else if fileCachedPass[idx] != nil && fileCachedPass[idx][iPos] != 0 {
+					pass = fileCachedPass[idx][iPos] > 0
 				} else {
-					pass := ok[k]
+					pass = ok[k]
 					k++
-					if !pass {
-						rejectedNames = append(rejectedNames, filepath.Base(img.path))
-						continue
+				}
+				if nextFiles != nil {
+					if meta := metas[dPos][iPos]; meta.ok {
+						nextFiles[name] = sampleFileCache{
+							Size:     meta.size,
+							Mtime:    meta.mtime,
+							Rejected: !pass,
+						}
 					}
+				}
+				if !pass {
+					rejectedNames = append(rejectedNames, name)
+					continue
 				}
 			}
 			if seenImgs[img.path] {
@@ -390,11 +476,11 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 			seenImgs[img.path] = true
 			here = append(here, img)
 		}
-		if useCache && d.check && !cachedHit[idx] && sigs[idx] != "" {
+		if useCache && d.check && !cachedHit[idx] && (sigs[idx] != "" || len(nextFiles) > 0) {
 			if state.SampleCache == nil {
 				state.SampleCache = map[string]sampleDirCache{}
 			}
-			state.SampleCache[d.root] = sampleDirCache{Sig: sigs[idx], Rejected: rejectedNames}
+			state.SampleCache[d.root] = sampleDirCache{Sig: sigs[idx], Rejected: rejectedNames, Files: nextFiles}
 			stateDirty = true
 		}
 		all = append(all, here...)
@@ -403,6 +489,19 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 				leafOrder = append(leafOrder, d.root)
 			}
 			grouped[d.root] = append(grouped[d.root], here...)
+		}
+	}
+
+	if useCache && len(sampleScopes) > 0 {
+		liveSampleDirs := make(map[string]bool, len(checkIdxs))
+		for _, idx := range checkIdxs {
+			liveSampleDirs[scanned[idx].root] = true
+		}
+		if pruneStaleDirKeys(state.SampleCache, sampleScopes, liveSampleDirs) > 0 {
+			stateDirty = true
+		}
+		if len(state.SampleCache) == 0 {
+			state.SampleCache = nil
 		}
 	}
 

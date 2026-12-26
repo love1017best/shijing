@@ -266,21 +266,53 @@ extension ImageStore {
         }
     }
 
-    /// 在后台线程解码好，显示时不卡主线程。
-    nonisolated static func decode(_ data: Data) -> UIImage? {
-        UIImage(data: data)?.preparingForDisplay()
+    /// 在后台线程解码好，显示时不卡主线程。`maxPixel` 非空时先经 ImageIO 按上限下采样解码，减少大图内存占用。
+    nonisolated static func decode(_ data: Data, maxPixel: Int? = nil) -> UIImage? {
+        if let maxPixel, maxPixel > 0, let down = downsampleData(data, maxPixel: maxPixel) {
+            return down
+        }
+        return UIImage(data: data)?.preparingForDisplay()
     }
 
-    /// 按最长边缩小解码：设置里存过原图、但这一批的预览图还没缓存时，用原图缩到展示尺寸，
-    /// 别整张解进内存（几千万像素的原图直接解码要几百 MB，还可能失败）。顺带按 EXIF 转正。
+    /// 直接从磁盘文件 URL 经 ImageIO 流式按 `maxPixel` 下采样解码，省去整文件读入 `Data` 的内存拷贝；
+    /// 遇到无法直接下采样的格式时回退为整文件读取解码。
+    nonisolated static func decodeDiskFile(_ url: URL, maxPixel: Int?) -> UIImage? {
+        if let maxPixel, maxPixel > 0, let down = downsampleFile(url, maxPixel: maxPixel) {
+            return down
+        }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return decode(data, maxPixel: maxPixel)
+    }
+
+    /// 从内存图片字节直接用 ImageIO 按最长边下采样解码（不放大比上限小的图），顺带按 EXIF 转正。
+    nonisolated static func downsampleData(_ data: Data, maxPixel: Int) -> UIImage? {
+        let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts) else { return nil }
+        return downsampleSource(src, maxPixel: maxPixel)
+    }
+
+    /// 按最长边缩小解码：直接从文件 URL 经 ImageIO 读取并下采样（JPEG 使用 DCT 缩放解码），
+    /// 避免整张大图或原图全尺寸解进内存；顺带按 EXIF 转正，且不放大比上限小的图。
     nonisolated static func downsampleFile(_ url: URL, maxPixel: Int) -> UIImage? {
         let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let src = CGImageSourceCreateWithURL(url as CFURL, srcOpts) else { return nil }
+        return downsampleSource(src, maxPixel: maxPixel)
+    }
+
+    private nonisolated static func downsampleSource(_ src: CGImageSource, maxPixel: Int) -> UIImage? {
+        guard maxPixel > 0 else { return nil }
+        var limit = maxPixel
+        if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let pw = props[kCGImagePropertyPixelWidth] as? Int,
+           let ph = props[kCGImagePropertyPixelHeight] as? Int,
+           pw > 0, ph > 0 {
+            limit = min(maxPixel, max(pw, ph))
+        }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         return UIImage(cgImage: cg, scale: 1, orientation: .up)

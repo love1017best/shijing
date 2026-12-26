@@ -425,6 +425,33 @@ private func testLastRunMetricsLogic() throws {
     try expect(LastRunMetricsLogic.elapsedText(3900) == "1 小时 5 分", "小时格式错误")
 }
 
+private func testImageDecodeCapLogic() throws {
+    // 无效/零屏幕尺寸兜底为档位默认值
+    try expect(ImageDecodeCapLogic.maxPixel(for: .thumb, screenPixelSize: .zero) == 360, "零尺寸 thumb 应保持 360")
+    try expect(ImageDecodeCapLogic.maxPixel(for: .hero, screenPixelSize: .zero) == 1600, "零尺寸 hero 应退回 1600")
+    try expect(ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: .zero) == 2732, "零尺寸 image 应退回 2732")
+    try expect(ImageDecodeCapLogic.maxPixel(for: .original, screenPixelSize: CGSize(width: 1371, height: 2034)) == nil, "original 不应裁顶")
+
+    // iPhone SE (750x1334)：image 裁到 1334，hero 保底 1000
+    let se = CGSize(width: 750, height: 1334)
+    try expect(ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: se) == 1334, "iPhone SE 大图裁顶错误")
+    try expect(ImageDecodeCapLogic.maxPixel(for: .hero, screenPixelSize: se) == 1000, "iPhone SE 横幅应保底 1000")
+
+    // iPhone Duo 外屏 (1371x2034)：image 裁到 2034，hero 封顶 1600
+    let duoOuter = CGSize(width: 1371, height: 2034)
+    try expect(ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: duoOuter) == 2034, "Duo 外屏大图应裁到 2034")
+    try expect(ImageDecodeCapLogic.maxPixel(for: .hero, screenPixelSize: duoOuter) == 1600, "Duo 外屏横幅应封顶 1600")
+
+    // iPhone Duo 内屏展开 (2853x2007)：image 封顶 2732
+    let duoInner = CGSize(width: 2853, height: 2007)
+    try expect(ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: duoInner) == 2732, "Duo 内屏大图应封顶 2732")
+
+    // 极小分屏窗口保底 minImagePixelCap (1280)
+    let tiny = CGSize(width: 600, height: 800)
+    try expect(ImageDecodeCapLogic.maxPixel(for: .image, screenPixelSize: tiny) == 1280, "小窗口大图应保底 1280")
+    try expect(ImageDecodeCapLogic.maxPixel(for: .thumb, screenPixelSize: tiny) == 360, "thumb 始终保持 360")
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -439,6 +466,7 @@ struct IOSLogicTestMain {
             try testPreviewGestureLogic()
             try testPrefetchPolicy()
             try testLastRunMetricsLogic()
+            try testImageDecodeCapLogic()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

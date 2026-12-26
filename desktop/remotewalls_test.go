@@ -350,3 +350,59 @@ func TestRemoteWallpaperImageMemoryCache(t *testing.T) {
 		t.Fatalf("移出壁纸后其大图内存缓存应自动清理，实际残留 %d 条", n)
 	}
 }
+
+func TestRemoteWallpaperCachedJPEGContentLength(t *testing.T) {
+	thumbCacheDir = t.TempDir()
+	defer func() { thumbCacheDir = "" }()
+
+	h := newRemoteHarness(t)
+	dest, _ := withWalls(t, h)
+	tok := h.pair(t, "iPhone")
+
+	get := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.base+path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, b
+	}
+
+	// 首次请求缩略图：生成并落盘（测试模式 thumbCacheAsync=false 同步落盘）
+	resp1, body1 := get("/api/wallpapers/c.jpg/thumb")
+	if resp1.StatusCode != 200 || len(body1) == 0 {
+		t.Fatalf("首次请求缩略图失败: code=%d len=%d", resp1.StatusCode, len(body1))
+	}
+	cacheFile := thumbCacheFile(filepath.Join(dest, "c.jpg"), remoteThumbWidth)
+	if cacheFile == "" {
+		t.Fatal("应生成缩略图缓存路径")
+	}
+
+	// 占满 decodeSem 槽位，第二次请求必须直接命中磁盘缓存流式返回且携带精确 Content-Length
+	for range cap(h.remote.decodeSem) {
+		h.remote.decodeSem <- struct{}{}
+	}
+	resp2, body2 := get("/api/wallpapers/c.jpg/thumb")
+	for range cap(h.remote.decodeSem) {
+		<-h.remote.decodeSem
+	}
+	if resp2.StatusCode != 200 || resp2.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("缓存命中响应异常: code=%d ct=%q", resp2.StatusCode, resp2.Header.Get("Content-Type"))
+	}
+	if gotCL := resp2.Header.Get("Content-Length"); gotCL == "" || resp2.ContentLength != int64(len(body2)) || len(body2) != len(body1) {
+		t.Fatalf("缓存命中响应应带精确 Content-Length: header=%q contentLength=%d body=%d want=%d", gotCL, resp2.ContentLength, len(body2), len(body1))
+	}
+
+	// 损坏为空文件的缓存应跳过 serveCachedJPEG 并自动重建有效 JPEG
+	if err := os.WriteFile(cacheFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp3, body3 := get("/api/wallpapers/c.jpg/thumb")
+	if resp3.StatusCode != 200 || len(body3) < 2 || body3[0] != 0xff || body3[1] != 0xd8 {
+		t.Fatalf("空缓存文件应回退重建合法 JPEG: code=%d len=%d", resp3.StatusCode, len(body3))
+	}
+}

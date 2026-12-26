@@ -23,9 +23,66 @@ type thresholds struct {
 
 const verdictRules = 3
 
+type sampleFileCache struct {
+	Size     int64 `json:"s"`
+	Mtime    int64 `json:"m"`
+	Rejected bool  `json:"r,omitempty"`
+}
+
 type sampleDirCache struct {
-	Sig      string   `json:"sig"`
-	Rejected []string `json:"rejected,omitempty"`
+	Sig      string                     `json:"sig,omitempty"`
+	Rejected []string                   `json:"rejected,omitempty"`
+	Files    map[string]sampleFileCache `json:"files,omitempty"`
+}
+
+// scannedScope 记录一次完整且未中断遍历覆盖到的源目录子树（排除嵌套跳过子目录），
+// 用于安全清理增量状态中已不存在或已清空的过期目录键，不影响未挂载或被跳过的目录。
+type scannedScope struct {
+	root  string
+	skips []string
+}
+
+func (sc scannedScope) covers(resolvedPath string) bool {
+	if !pathWithinDir(resolvedPath, sc.root) {
+		return false
+	}
+	for _, sk := range sc.skips {
+		if pathWithinDir(resolvedPath, sk) {
+			return false
+		}
+	}
+	return true
+}
+
+func anyScopeCovers(scopes []scannedScope, path string) bool {
+	if len(scopes) == 0 {
+		return false
+	}
+	rp := resolvePath(path)
+	for _, sc := range scopes {
+		if sc.covers(rp) {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneStaleDirKeys 清理落在已完整遍历范围内、但不在 live 集合中的过期目录键。
+func pruneStaleDirKeys[V any](m map[string]V, scopes []scannedScope, live map[string]bool) int {
+	if len(m) == 0 || len(scopes) == 0 {
+		return 0
+	}
+	pruned := 0
+	for k := range m {
+		if live[k] {
+			continue
+		}
+		if anyScopeCovers(scopes, k) {
+			delete(m, k)
+			pruned++
+		}
+	}
+	return pruned
 }
 
 type sorterState struct {
@@ -273,6 +330,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 		}
 	}
 	seen := 0
+	var visitedScopes []scannedScope
 	for _, src := range uniqueSources {
 		source := src.raw
 		if rep.stopped() {
@@ -308,7 +366,9 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 			}
 		}
 		scanned[source] = nil
+		srcVisited := false
 		srcMtimes := walkStopTreeSkip(source, o.Incremental, skipFn, rep.stopped, func(root string, subDirs []string, files []string) {
+			srcVisited = true
 			seen++
 			rep.progress(StageFilter, seen, 0)
 			var images []string
@@ -321,6 +381,9 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 				dirs = append(dirs, found{source: source, isLeaf: len(subDirs) == 0, dirImages: dirImages{root, images}})
 			}
 		})
+		if !rep.stopped() && srcVisited {
+			visitedScopes = append(visitedScopes, scannedScope{root: src.resolved, skips: skipForSrc})
+		}
 		for k, v := range srcMtimes {
 			subtreeMtimes[k] = v
 		}
@@ -424,18 +487,36 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	}
 
 	stateSaved := false
+	if o.Incremental && !rep.stopped() && len(visitedScopes) > 0 {
+		liveDirs := make(map[string]bool, len(dirs))
+		for _, d := range dirs {
+			liveDirs[d.root] = true
+		}
+		pruned := 0
+		pruned += pruneStaleDirKeys(state.DirsNano, visitedScopes, liveDirs)
+		pruned += pruneStaleDirKeys(state.Dirs, visitedScopes, liveDirs)
+		pruned += pruneStaleDirKeys(state.Rejected, visitedScopes, liveDirs)
+		// 曾经是「仅采样目录」、现已改为筛选目录（且不在跳过清单内）的残留项一并清理
+		pruned += pruneStaleDirKeys(state.SampleCache, visitedScopes, nil)
+		if pruned > 0 {
+			stateDirty = true
+		}
+	}
 	if o.Incremental && stateDirty {
-		if state.DirsNano == nil {
+		if len(dirMtimes) > 0 && state.DirsNano == nil {
 			state.DirsNano = map[string]int64{}
 		}
 		for k, v := range dirMtimes {
 			state.DirsNano[k] = v
 			delete(state.Dirs, k) // 已迁移至精确纳秒字段，清理旧的 float64 项
 		}
+		if len(state.DirsNano) == 0 {
+			state.DirsNano = nil
+		}
 		if len(state.Dirs) == 0 {
 			state.Dirs = nil
 		}
-		if state.Rejected == nil {
+		if len(dirRejected) > 0 && state.Rejected == nil {
 			state.Rejected = map[string][]string{}
 		}
 		for k, v := range dirRejected {
@@ -444,6 +525,12 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 			} else {
 				delete(state.Rejected, k)
 			}
+		}
+		if len(state.Rejected) == 0 {
+			state.Rejected = nil
+		}
+		if len(state.SampleCache) == 0 {
+			state.SampleCache = nil
 		}
 		if err := saveState(o.StateFile, state); err != nil {
 			logf("⚠️ 保存增量状态失败: %v", err)

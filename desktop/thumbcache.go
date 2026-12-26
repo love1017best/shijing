@@ -103,7 +103,13 @@ func cachedScaled(path string, width int) image.Image {
 }
 
 // writeThumbCache 先写临时文件再改名，两个解码同时写同一张也不会读到写了一半的。
+// macOS 下优先用 ImageIO 硬件编码 *image.RGBA，失败或其他平台自动退回纯 Go jpeg.Encode。
 func writeThumbCache(file string, img image.Image) bool {
+	if rgba, ok := img.(*image.RGBA); ok {
+		if data, encoded := imagedec.EncodeRGBAJPEG(rgba, thumbJPEGQuality); encoded && len(data) > 0 {
+			return writeThumbCacheBytes(file, data)
+		}
+	}
 	return writeThumbCacheWith(file, func(tmp *os.File) error {
 		return jpeg.Encode(tmp, img, &jpeg.Options{Quality: thumbJPEGQuality})
 	})

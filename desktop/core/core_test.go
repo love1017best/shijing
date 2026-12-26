@@ -1361,5 +1361,252 @@ func TestSortImagesIncrementalParallelLstatLargeDir(t *testing.T) {
 	}
 }
 
+// 仅采样目录内增删或修改少量图片时，应按单文件 (size, mtime) 复用未变化图片的判定结果，
+// 仅重检新增或改动的文件，并平滑升级旧版无 Files 的目录缓存。
+func TestSampleCacheFileLevelReuse(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	src := filepath.Join(root, "fav")
+	album := filepath.Join(src, "album")
+	dest := filepath.Join(root, "dest")
+	stateFile := filepath.Join(root, "state.json")
+
+	keepGood := filepath.Join(album, "keep_good.png")
+	keepBad := filepath.Join(album, "keep_bad.png")
+	editImg := filepath.Join(album, "edit.png")
+	writePNG(t, keepGood, 80, 40)
+	writePNG(t, keepBad, 20, 40) // 竖屏不合格
+	writePNG(t, editImg, 20, 40) // 初始不合格
+
+	var logs []string
+	rep := Reporter{Log: func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }}
+	opts := CopyOptions{
+		Sources:       []string{src},
+		FilterSources: []string{src},
+		Dest:          dest,
+		Mode:          "copy",
+		Num:           10,
+		MinWidth:      tw,
+		MinHeight:     th,
+		StateFile:     stateFile,
+		Incremental:   true,
+	}
+
+	// 1. 首次冷扫描：写出文件级 SampleCache
+	res, err := CopySamples(opts, rep, rand.New(rand.NewPCG(1, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Candidates != 1 {
+		t.Fatalf("首次应仅有 1 张合格图，实际 %d", res.Candidates)
+	}
+	st := loadState(stateFile)
+	entry := st.SampleCache[album]
+	if len(entry.Files) != 3 || entry.Files["keep_good.png"].Rejected || !entry.Files["keep_bad.png"].Rejected {
+		t.Fatalf("首次扫描后应记录 3 条文件级缓存: %+v", entry.Files)
+	}
+
+	// 2. 篡改 keep_good.png 为坏字节但保留相同大小与 mtime（若被重检必判不合格），同时修改 edit.png 并新增 added.png
+	fi, err := os.Stat(keepGood)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keepGood, make([]byte, fi.Size()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(keepGood, fi.ModTime(), fi.ModTime())
+
+	writePNG(t, editImg, 100, 40)
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(editImg, future, future)
+	addedImg := filepath.Join(album, "added.png")
+	writePNG(t, addedImg, 90, 40)
+
+	logs = nil
+	res, err = CopySamples(opts, rep, rand.New(rand.NewPCG(1, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Candidates != 3 {
+		t.Fatalf("keep_good 命中文件级缓存 + edit/added 重检合格，应共 3 张候选，实际 %d", res.Candidates)
+	}
+	if !slices.ContainsFunc(logs, func(s string) bool {
+		return strings.Contains(s, "仅采样目录文件级复用 2/4 张图片（重检 2 张）")
+	}) {
+		t.Fatalf("期望日志记录文件级复用 2/4（重检 2 张），实际日志: %v", logs)
+	}
+
+	// 3. 删除 added.png（其余 3 张未变）：0 张重检，且缓存自动删掉 added.png 记录
+	if err := os.Remove(addedImg); err != nil {
+		t.Fatal(err)
+	}
+	logs = nil
+	res, err = CopySamples(opts, rep, rand.New(rand.NewPCG(1, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Candidates != 2 {
+		t.Fatalf("删除 added.png 后应剩 2 张合格图，实际 %d", res.Candidates)
+	}
+	if !slices.ContainsFunc(logs, func(s string) bool {
+		return strings.Contains(s, "仅采样目录文件级复用 3/3 张图片（重检 0 张）")
+	}) {
+		t.Fatalf("仅删图时应全部命中文件级缓存（重检 0 张），实际日志: %v", logs)
+	}
+	st = loadState(stateFile)
+	if _, exists := st.SampleCache[album].Files["added.png"]; exists || len(st.SampleCache[album].Files) != 3 {
+		t.Fatalf("已删文件应从文件级缓存中移除: %+v", st.SampleCache[album].Files)
+	}
+
+	// 4. 模拟旧版仅含 Sig+Rejected（无 Files）的状态：整目录命中后自动平滑补齐 Files
+	legacy := loadState(stateFile)
+	dirCache := legacy.SampleCache[album]
+	dirCache.Files = nil
+	legacy.SampleCache[album] = dirCache
+	if err := saveState(stateFile, legacy); err != nil {
+		t.Fatal(err)
+	}
+	logs = nil
+	res, err = CopySamples(opts, rep, rand.New(rand.NewPCG(1, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Candidates != 2 {
+		t.Fatalf("旧版目录缓存命中应保持 2 张合格图，实际 %d", res.Candidates)
+	}
+	upgraded := loadState(stateFile)
+	if len(upgraded.SampleCache[album].Files) != 3 {
+		t.Fatalf("旧版目录缓存命中后应自动补齐 Files: %+v", upgraded.SampleCache[album].Files)
+	}
+}
+
+// 完整、未中断的筛选/扫描应清理本次已挂载且实际遍历源目录子树下已删除的过期目录键，
+// 同时保留未挂载源目录、被跳过的保护子目录，以及中途被停止时的所有缓存键。
+func TestIncrementalStatePrunesStaleDirKeys(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	mounted := filepath.Join(root, "mounted")
+	alive := filepath.Join(mounted, "alive")
+	gone := filepath.Join(mounted, "gone")
+	nestedFav := filepath.Join(mounted, "fav")
+	nestedFavAlbum := filepath.Join(nestedFav, "album")
+	nestedFavGone := filepath.Join(nestedFav, "gone_fav")
+	unmounted := filepath.Join(root, "unmounted")
+	unmountedAlbum := filepath.Join(unmounted, "old")
+	unmountedFav := filepath.Join(root, "unmounted_fav")
+	unmountedFavAlbum := filepath.Join(unmountedFav, "album")
+	stateFile := filepath.Join(root, "state.json")
+
+	writePNG(t, filepath.Join(alive, "ok.png"), 80, 40)
+	writePNG(t, filepath.Join(nestedFavAlbum, "ok.png"), 80, 40)
+
+	// 预置增量状态：包含活跃目录、已删目录、嵌套跳过目录、未挂载源目录
+	seed := sorterState{
+		Thresholds: &thresholds{MinWidth: tw, MinHeight: th, Rules: verdictRules},
+		DirsNano: map[string]int64{
+			alive:          100,
+			gone:           100,
+			nestedFavAlbum: 100,
+			unmountedAlbum: 100,
+		},
+		Dirs: map[string]float64{
+			gone:           100,
+			unmountedAlbum: 100,
+		},
+		Rejected: map[string][]string{
+			gone:           {filepath.Join(gone, "bad.png")},
+			unmountedAlbum: {filepath.Join(unmountedAlbum, "bad.png")},
+		},
+		SampleCache: map[string]sampleDirCache{
+			gone:              {Sig: "stale"},
+			nestedFavAlbum:    {Sig: "keep"},
+			nestedFavGone:     {Sig: "stale-fav"},
+			unmountedFavAlbum: {Sig: "keep-unmounted"},
+		},
+	}
+	if err := saveState(stateFile, seed); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 中途停止：不得清理任何过期键
+	stopNow := true
+	SortImages(SortOptions{
+		Sources:     []string{mounted, unmounted},
+		SkipDirs:    []string{nestedFav},
+		MinWidth:    tw,
+		MinHeight:   th,
+		Incremental: true,
+		StateFile:   stateFile,
+	}, Reporter{Stop: func() bool { return stopNow }})
+	st := loadState(stateFile)
+	if _, ok := st.DirsNano[gone]; !ok {
+		t.Fatal("中途停止时不应清理过期目录键")
+	}
+
+	// 2. 完整筛选：清理 mounted 下已不存在的 gone，保留 alive、嵌套跳过目录 nestedFav 和未挂载的 unmounted
+	SortImages(SortOptions{
+		Sources:     []string{mounted, unmounted},
+		SkipDirs:    []string{nestedFav},
+		MinWidth:    tw,
+		MinHeight:   th,
+		Incremental: true,
+		StateFile:   stateFile,
+	}, quiet)
+	st = loadState(stateFile)
+	if _, ok := st.DirsNano[gone]; ok {
+		t.Fatalf("已删目录 gone 应从 DirsNano 中清除: %+v", st.DirsNano)
+	}
+	if _, ok := st.Dirs[gone]; ok {
+		t.Fatalf("已删目录 gone 应从旧版 Dirs 中清除: %+v", st.Dirs)
+	}
+	if _, ok := st.Rejected[gone]; ok {
+		t.Fatalf("已删目录 gone 应从 Rejected 中清除: %+v", st.Rejected)
+	}
+	if _, ok := st.SampleCache[gone]; ok {
+		t.Fatalf("已改为筛选目录的过期 gone 应从 SampleCache 中清除: %+v", st.SampleCache)
+	}
+	if _, ok := st.DirsNano[alive]; !ok {
+		t.Fatalf("活跃目录 alive 应保留在 DirsNano 中")
+	}
+	if _, ok := st.DirsNano[nestedFavAlbum]; !ok {
+		t.Fatalf("被跳过的保护子目录 nestedFavAlbum 不应被误删")
+	}
+	if _, ok := st.DirsNano[unmountedAlbum]; !ok {
+		t.Fatalf("未挂载源目录下的 unmountedAlbum 不应被误删")
+	}
+	if _, ok := st.Rejected[unmountedAlbum]; !ok {
+		t.Fatalf("未挂载源目录下的 Rejected 不应被误删")
+	}
+	if _, ok := st.SampleCache[nestedFavAlbum]; !ok {
+		t.Fatalf("被跳过的仅采样目录 SampleCache 不应被筛选阶段误删")
+	}
+
+	// 3. 仅采样目录完整扫描：清理 nestedFav 下已删除的 nestedFavGone，保留 nestedFavAlbum 与未挂载的 unmountedFavAlbum
+	dest := filepath.Join(root, "dest")
+	if _, err := CopySamples(CopyOptions{
+		Sources:       []string{nestedFav, unmountedFav},
+		FilterSources: []string{nestedFav, unmountedFav},
+		Dest:          dest,
+		Mode:          "copy",
+		Num:           5,
+		MinWidth:      tw,
+		MinHeight:     th,
+		StateFile:     stateFile,
+		Incremental:   true,
+	}, quiet, rand.New(rand.NewPCG(1, 2))); err != nil {
+		t.Fatal(err)
+	}
+	st = loadState(stateFile)
+	if _, ok := st.SampleCache[nestedFavGone]; ok {
+		t.Fatalf("仅采样目录下已删子目录 nestedFavGone 应从 SampleCache 清除: %+v", st.SampleCache)
+	}
+	if _, ok := st.SampleCache[nestedFavAlbum]; !ok {
+		t.Fatalf("仅采样目录活跃子目录 nestedFavAlbum 应保留")
+	}
+	if _, ok := st.SampleCache[unmountedFavAlbum]; !ok {
+		t.Fatalf("未挂载仅采样源目录 unmountedFavAlbum 的 SampleCache 不应被误删")
+	}
+}
+
 
 

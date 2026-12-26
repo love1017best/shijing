@@ -165,6 +165,51 @@ func TestSystemEncodePNG(t *testing.T) {
 	}
 }
 
+// 检查 ImageIO 将内存 *image.RGBA 直接硬件编码为 JPEG 的尺寸、颜色、SubImage 兼容性与边界检查。
+func TestEncodeRGBAJPEG(t *testing.T) {
+	t.Parallel()
+	src := image.NewRGBA(image.Rect(0, 0, 320, 180))
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 320; x++ {
+			src.SetRGBA(x, y, color.RGBA{40, 140, 220, 255})
+		}
+	}
+
+	raw, ok := EncodeRGBAJPEG(src, 82)
+	if !ok || len(raw) < 2 || raw[0] != 0xff || raw[1] != 0xd8 {
+		t.Fatalf("EncodeRGBAJPEG 失败: ok=%v len=%d", ok, len(raw))
+	}
+	dec, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("解码输出 JPEG 失败: %v", err)
+	}
+	if b := dec.Bounds(); b.Dx() != 320 || b.Dy() != 180 {
+		t.Fatalf("期望 320x180，实际 %v", b)
+	}
+	if r, g, b, _ := dec.At(160, 90).RGBA(); r>>8 < 30 || r>>8 > 55 || g>>8 < 130 || g>>8 > 155 || b>>8 < 205 || b>>8 > 235 {
+		t.Fatalf("颜色偏离预期: %d %d %d", r>>8, g>>8, b>>8)
+	}
+
+	// 非零原点子图（Stride > width*4）应正确裁剪编码
+	sub := src.SubImage(image.Rect(20, 10, 180, 110)).(*image.RGBA)
+	subRaw, ok := EncodeRGBAJPEG(sub, 85)
+	if !ok || len(subRaw) < 2 {
+		t.Fatalf("SubImage EncodeRGBAJPEG 失败")
+	}
+	subDec, err := jpeg.Decode(bytes.NewReader(subRaw))
+	if err != nil || subDec.Bounds().Dx() != 160 || subDec.Bounds().Dy() != 100 {
+		t.Fatalf("SubImage 输出尺寸应为 160x100，实际 %v err=%v", subDec.Bounds(), err)
+	}
+
+	// 边界：nil 或空图应安全返回 false
+	if raw, ok := EncodeRGBAJPEG(nil, 82); ok || raw != nil {
+		t.Fatalf("nil 图像应返回 nil, false")
+	}
+	if raw, ok := EncodeRGBAJPEG(image.NewRGBA(image.Rect(0, 0, 0, 0)), 82); ok || raw != nil {
+		t.Fatalf("空图像应返回 nil, false")
+	}
+}
+
 func BenchmarkSystemEncodeJPEG(b *testing.B) {
 	dir := b.TempDir()
 	p := filepath.Join(dir, "large.jpg")

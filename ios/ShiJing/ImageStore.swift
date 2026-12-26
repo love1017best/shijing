@@ -124,15 +124,34 @@ final class ImageStore {
         largeCache.removeAllObjects()
     }
 
+    /// 当前活跃窗口所在屏幕的物理像素尺寸（用于按设备屏幕裁顶大图解码；无活跃窗口时返回 `.zero` 退回默认上限）。
+    private func currentScreenPixelSize() -> CGSize {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let screen = scene?.screen else { return .zero }
+        let b = screen.bounds.size
+        let s = screen.scale
+        return CGSize(width: b.width * s, height: b.height * s)
+    }
+
+    /// 当前屏幕下 `kind` 的解码像素上限：`.hero` / `.image` 按屏幕尺寸裁顶，折叠屏展开后自动切到更高档位。
+    func decodePixelCap(for kind: ImageKind) -> Int? {
+        ImageDecodeCapLogic.maxPixel(for: kind, screenPixelSize: currentScreenPixelSize())
+    }
+
     /// 内存缓存的 key。用 Mac 的 id 而不是地址或客户端：`session.client()` 要读钥匙串，
-    /// 而 `cached` 在缩略图网格和预览的 body 里每帧都会被调用。
-    private func key(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> String {
-        "\(session.macID.uuidString)|\(name)|\(kind.rawValue)"
+    /// 而 `cached` 在缩略图网格和预览的 body 里每帧都会被调用；大图纳入裁顶像素档位，屏幕展开后自动重解高清晰度。
+    private func key(_ session: RemoteSession, _ name: String, _ kind: ImageKind, cap: Int?) -> String {
+        if kind.isLarge, let cap {
+            return "\(session.macID.uuidString)|\(name)|\(kind.rawValue)|\(cap)"
+        }
+        return "\(session.macID.uuidString)|\(name)|\(kind.rawValue)"
     }
 
     /// 已经在内存里的图（不发请求）。
     func cached(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> UIImage? {
-        memoryPool(for: kind).object(forKey: key(session, name, kind) as NSString)
+        let cap = kind.isLarge ? decodePixelCap(for: kind) : nil
+        return memoryPool(for: kind).object(forKey: key(session, name, kind, cap: cap) as NSString)
     }
 
     /// 申请前台加载槽位；排队期间若调用方取消，立刻退出等待并返回 false。
@@ -186,10 +205,11 @@ final class ImageStore {
         }
     }
 
-    /// 读一张图：内存 → 磁盘 →（有原图就本地缩）→ 在线时下载并写盘。
+    /// 读一张图：内存 → 磁盘（直接按屏幕像素上限下采样解码）→（有原图就本地缩）→ 在线时下载并写盘。
     /// 连不上电脑时只认磁盘上有的，不干等网络超时；所有等待视图都取消时中止底层任务。
     func load(_ session: RemoteSession, _ name: String, _ kind: ImageKind) async -> UIImage? {
-        let k = key(session, name, kind)
+        let decodeCap = decodePixelCap(for: kind)
+        let k = key(session, name, kind, cap: decodeCap)
         let pool = memoryPool(for: kind)
         if let img = pool.object(forKey: k as NSString) { return img }
         if Task.isCancelled { return nil }
@@ -206,25 +226,23 @@ final class ImageStore {
                 if Task.isCancelled { return nil }
 
                 var data: Data?
-                var original: URL?
-                var originalWidth = 0
+                var localFile: URL?
                 let offline = session.offline
                 if !demo {
-                    let fallbackWidth = (offline || kind == .image) ? kind.targetWidth : nil
-                    let local = await Task.detached(priority: .userInitiated) { () -> (Data?, URL?) in
-                        if let d = Self.readDisk(macID, name, kind) { return (d, nil) }
-                        if fallbackWidth != nil, let f = Self.cachedOriginal(macID: macID, name: name) {
-                            return (nil, f)
+                    // 手机上存过这张的原图：大图不用再下载（离线时缩略图、横幅也用原图缩）。
+                    // 在线时网格的缩略图照常下载，一张才几十 KB，从几十 MB 的原图现缩反而拖慢滚动。
+                    let allowOriginalFallback = offline || kind == .image
+                    let found = await Task.detached(priority: .userInitiated) { () -> URL? in
+                        if let f = Self.diskFile(macID, name, kind), FileManager.default.fileExists(atPath: f.path) {
+                            return f
                         }
-                        return (nil, nil)
+                        if allowOriginalFallback, let f = Self.cachedOriginal(macID: macID, name: name) {
+                            return f
+                        }
+                        return nil
                     }.value
-                    if let d = local.0 {
-                        data = d
-                    } else if let f = local.1, let w = fallbackWidth {
-                        // 手机上存过这张的原图：大图不用再下载（离线时缩略图、横幅也拿原图缩）。
-                        // 在线时网格的缩略图还是照常下载，一张才几十 KB，从几十 MB 的原图现缩反而拖慢滚动
-                        original = f
-                        originalWidth = w
+                    if let found {
+                        localFile = found
                     } else if offline || session.offline {
                         data = nil // 连不上电脑或排队期间已断开：只认磁盘上缓存过的
                     } else if let client = try? session.client() {
@@ -232,7 +250,7 @@ final class ImageStore {
                             let d = try await client.imageData(name, kind: kind)
                             data = d
                             if !Task.isCancelled {
-                                // 后台异步写盘，与 .userInitiated 解码并行，不阻塞图片上屏
+                                // 后台异步写盘（保留服务端下发的完整尺寸 JPEG），与 .userInitiated 解码并行不阻塞上屏
                                 Task.detached(priority: .utility) { Self.writeDisk(macID, name, kind, d) }
                             }
                         } catch {
@@ -245,9 +263,9 @@ final class ImageStore {
                 let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     if Task.isCancelled { return nil }
                     if demo { return Self.demoImage(name, large: kind.isLarge) }
-                    if let original { return Self.downsampleFile(original, maxPixel: originalWidth) }
+                    if let localFile { return Self.decodeDiskFile(localFile, maxPixel: decodeCap) }
                     guard let data else { return nil }
-                    return Self.decode(data)
+                    return Self.decode(data, maxPixel: kind.isLarge ? decodeCap : nil)
                 }.value
                 if let img {
                     pool.setObject(img, forKey: k as NSString, cost: Self.memoryCost(img))

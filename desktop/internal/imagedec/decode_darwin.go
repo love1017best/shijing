@@ -58,23 +58,77 @@ func SystemEncodeJPEG(path string, width, quality int) ([]byte, bool) {
 	}
 	defer io.safeRelease(img)
 
+	props := io.jpegProps(quality)
+	if props != 0 {
+		defer io.safeRelease(props)
+	}
+	return encodeCGImage(io, img, io.utiJPEG, props)
+}
+
+// EncodeRGBAJPEG 用 macOS ImageIO 将内存中的 *image.RGBA 直接编码为 JPEG 字节，
+// 供本地缩略图缓存写入复用系统硬件编码器，免去纯 Go 软编 CPU 开销。
+// 失败返回 nil, false，由调用方退回纯 Go jpeg.Encode。
+func EncodeRGBAJPEG(img *image.RGBA, quality int) ([]byte, bool) {
+	io := loadImageIO()
+	if io == nil || img == nil || io.destCreate == nil || io.ctxCreateImg == nil || io.utiJPEG == 0 {
+		return nil, false
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || len(img.Pix) == 0 {
+		return nil, false
+	}
+	start := img.PixOffset(b.Min.X, b.Min.Y)
+	need := (h-1)*img.Stride + w*4
+	if start < 0 || img.Stride < w*4 || start+need > len(img.Pix) {
+		return nil, false
+	}
+	var pinner runtime.Pinner
+	pinner.Pin(&img.Pix[start])
+	defer pinner.Unpin()
+
+	// JPEG 不含透明通道：按 NoneSkipLast（RGBX）包装已预乘的 RGBA 缓冲，避免 ImageIO 忽略 alpha 时输出警告或额外转换
+	ctx := io.ctxCreate(
+		uintptr(unsafe.Pointer(&img.Pix[start])),
+		uint(w), uint(h), 8, uint(img.Stride),
+		io.srgbCS,
+		cgImageAlphaNoneSkipLast|cgBitmapByteOrder32Big,
+	)
+	if ctx == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(ctx)
+
+	cgImg := io.ctxCreateImg(ctx)
+	if cgImg == 0 {
+		return nil, false
+	}
+	defer io.safeRelease(cgImg)
+
+	props := io.jpegProps(quality)
+	if props != 0 {
+		defer io.safeRelease(props)
+	}
+	out, ok := encodeCGImage(io, cgImg, io.utiJPEG, props)
+	runtime.KeepAlive(img)
+	return out, ok
+}
+
+func (io *imageIO) jpegProps(quality int) uintptr {
 	if quality < 1 {
 		quality = 1
 	} else if quality > 100 {
 		quality = 100
 	}
 	q := float64(quality) / 100.0
-	var props uintptr
-	if qNum := io.numCreate(0, cfNumberFloat64, unsafe.Pointer(&q)); qNum != 0 {
-		keys := [1]uintptr{io.kLossyQuality}
-		vals := [1]uintptr{qNum}
-		props = io.dictCreate(0, unsafe.Pointer(&keys[0]), unsafe.Pointer(&vals[0]), 1, io.keyCallBacks, io.valCallBacks)
-		io.safeRelease(qNum)
+	qNum := io.numCreate(0, cfNumberFloat64, unsafe.Pointer(&q))
+	if qNum == 0 {
+		return 0
 	}
-	if props != 0 {
-		defer io.safeRelease(props)
-	}
-	return encodeCGImage(io, img, io.utiJPEG, props)
+	defer io.safeRelease(qNum)
+	keys := [1]uintptr{io.kLossyQuality}
+	vals := [1]uintptr{qNum}
+	return io.dictCreate(0, unsafe.Pointer(&keys[0]), unsafe.Pointer(&vals[0]), 1, io.keyCallBacks, io.valCallBacks)
 }
 
 // SystemEncodePNG 用 macOS ImageIO 直接完成「原分辨率读取 + 按 EXIF 转正 + PNG 编码」，
@@ -179,6 +233,7 @@ const (
 	cfNumberFloat64               = 6
 	cfStringEncodingUTF8          = 0x08000100
 	cgImageAlphaPremultipliedLast = 1
+	cgImageAlphaNoneSkipLast      = 5
 	cgBitmapByteOrder32Big        = 4 << 12
 )
 
@@ -197,6 +252,7 @@ type imageIO struct {
 	imgW, imgH        func(uintptr) uint
 	csCreate          func(name uintptr) uintptr
 	ctxCreate         func(data uintptr, w, h, bpc, bpr uint, cs uintptr, info uint32) uintptr
+	ctxCreateImg      func(ctx uintptr) uintptr
 	draw              func(ctx uintptr, r cgRect, img uintptr)
 	strCreateBytes    func(alloc uintptr, bytes *byte, numBytes int, enc uint32, isExternal bool) uintptr
 	dataCreateMutable func(alloc uintptr, cap int) uintptr
@@ -278,6 +334,7 @@ func loadImageIO() *imageIO {
 		purego.RegisterLibFunc(&io.imgH, cg, "CGImageGetHeight")
 		purego.RegisterLibFunc(&io.csCreate, cg, "CGColorSpaceCreateWithName")
 		purego.RegisterLibFunc(&io.ctxCreate, cg, "CGBitmapContextCreate")
+		purego.RegisterLibFunc(&io.ctxCreateImg, cg, "CGBitmapContextCreateImage")
 		purego.RegisterLibFunc(&io.draw, cg, "CGContextDrawImage")
 		purego.RegisterLibFunc(&io.strCreateBytes, cf, "CFStringCreateWithBytes")
 		purego.RegisterLibFunc(&io.dataCreateMutable, cf, "CFDataCreateMutable")

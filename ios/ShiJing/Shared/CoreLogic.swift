@@ -676,3 +676,32 @@ enum LastRunMetricsLogic {
         }
     }
 }
+
+/// 大图磁盘解码与网络下采样时的像素上限计算：
+/// 按当前屏幕物理像素尺寸对 `.hero` 与 `.image` 裁顶，在保持点对点清晰度的同时减少解码后的内存占用，
+/// 磁盘缓存仍保留完整原样文件（折叠屏展开或切换窗口尺寸时按新上限从磁盘重新解码）。
+enum ImageDecodeCapLogic {
+    static let minImagePixelCap = 1280
+    static let minHeroPixelCap = 1000
+
+    /// 返回在给定屏幕物理像素尺寸下 `kind` 对应的最长边解码上限；`.original` 返回 nil（不裁顶）。
+    static func maxPixel(for kind: ImageKind, screenPixelSize: CGSize) -> Int? {
+        guard let base = kind.targetWidth else { return nil }
+        let w = screenPixelSize.width
+        let h = screenPixelSize.height
+        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return base }
+        let longSide = Int(max(w, h).rounded(.up))
+        let shortSide = Int(min(w, h).rounded(.up))
+        switch kind {
+        case .thumb:
+            return base
+        case .hero:
+            let desired = Int((Double(shortSide) * 1.25).rounded(.up))
+            return min(base, max(minHeroPixelCap, desired))
+        case .image:
+            return min(base, max(minImagePixelCap, longSide))
+        case .original:
+            return nil
+        }
+    }
+}
