@@ -45,7 +45,7 @@ const (
 	pairStartLimit   = 6
 	pairFailCooldown = 30 * time.Second
 	remoteAPIVer     = 1 // 接口有不兼容改动时递增，手机端据此提示升级
-	sseKeepAlive     = 15 * time.Second
+	sseKeepAlive     = 25 * time.Second
 	sseWriteTimeout  = 10 * time.Second
 	mainThreadMax    = 10 * time.Second
 )
@@ -677,6 +677,8 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 			if !writeFrame("data: %s\n\n", rs.snapshot()) {
 				return
 			}
+			// 刚发出状态帧后重置保活计时，避免紧接着再发一次冗余的 : ping
+			keep.Reset(keepAlive)
 		case <-keep.C:
 			if !writeFrame(": ping\n\n") {
 				return

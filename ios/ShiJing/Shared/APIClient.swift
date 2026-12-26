@@ -72,13 +72,13 @@ private final class TLSPinDelegate: NSObject, URLSessionDelegate, @unchecked Sen
     }
 }
 
-/// 按证书指纹复用的 URLSession 连接池（control / image / prefetch 三条隔离），避免频繁建连接池泄漏。
+/// 按证书指纹复用的 URLSession 连接池：HTTPS + HTTP/2 支持单连接多路复用，
+/// 将 `image` 与 `prefetch` 合并共用 `media` 会话（保留 `control` 独立避免大文件流干扰控制与 SSE），减少额外 TLS 连接开销。
 private final class TLSPinSessionPool: @unchecked Sendable {
     struct Entry {
         let delegate: TLSPinDelegate
         let control: URLSession
-        let image: URLSession
-        let prefetch: URLSession
+        let media: URLSession
     }
 
     static let shared = TLSPinSessionPool()
@@ -94,9 +94,8 @@ private final class TLSPinSessionPool: @unchecked Sendable {
         let delegate = TLSPinDelegate(expectedFingerprint: fingerprint)
         let e = Entry(
             delegate: delegate,
-            control: URLSession(configuration: makeConfig(6), delegate: delegate, delegateQueue: nil),
-            image: URLSession(configuration: makeConfig(6), delegate: delegate, delegateQueue: nil),
-            prefetch: URLSession(configuration: makeConfig(3), delegate: delegate, delegateQueue: nil)
+            control: URLSession(configuration: makeConfig(4), delegate: delegate, delegateQueue: nil),
+            media: URLSession(configuration: makeConfig(6), delegate: delegate, delegateQueue: nil)
         )
         entries[fingerprint] = e
         return e
@@ -120,7 +119,7 @@ struct APIClient: Sendable {
 
     private static func makeConfiguration(maxConnections: Int) -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 30 // 事件流每 15 秒有一次保活，不会被这个超时打断
+        cfg.timeoutIntervalForRequest = 60 // 事件流每 25 秒有一次保活，留足余量不被误打断
         cfg.waitsForConnectivity = false
         cfg.httpMaximumConnectionsPerHost = maxConnections
         // 图片自己有磁盘缓存（ImageStore 的 images/），系统的 HTTP 缓存再存一份纯属重复：
@@ -131,7 +130,7 @@ struct APIClient: Sendable {
         return cfg
     }
 
-    /// 拆分为三条独立连接池，避免明文 HTTP/1.1 单主机连接被 SSE + 3 路后台原图预取占满而饿死前台控制与看图。
+    /// 明文 HTTP/1.1 保持三条独立连接池防队头阻塞；HTTPS + HTTP/2 下 image / prefetch 复用同一条 media 会话。
     private static let plainControlSession = URLSession(configuration: makeConfiguration(maxConnections: 6))
     private static let plainImageSession = URLSession(configuration: makeConfiguration(maxConnections: 6))
     private static let plainPrefetchSession = URLSession(configuration: makeConfiguration(maxConnections: 3))
@@ -143,12 +142,12 @@ struct APIClient: Sendable {
 
     private var imageSession: URLSession {
         guard let fp = tlsFingerprint else { return Self.plainImageSession }
-        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).image
+        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).media
     }
 
     private var prefetchSession: URLSession {
         guard let fp = tlsFingerprint else { return Self.plainPrefetchSession }
-        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).prefetch
+        return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).media
     }
 
     private var pinDelegate: TLSPinDelegate? {
@@ -444,7 +443,7 @@ struct APIClient: Sendable {
 
     /// 状态事件流（SSE）：连上先收到一次当前状态，之后状态变了就收到一次。
     func events() -> AsyncThrowingStream<RemoteState, Error> {
-        let req = request("GET", "api/events", timeout: 30)
+        let req = request("GET", "api/events", timeout: 60)
         let session = controlSession
         let client = self
         return AsyncThrowingStream { continuation in
