@@ -12,8 +12,11 @@ struct LastRunCard: View {
     @State private var cardWidth: CGFloat = 0
 
     private var statusLook: StatusLook { StatusLook(last: last) }
+    private var stackHeaderVertically: Bool {
+        dynamicTypeSize.isAccessibilitySize || (cardWidth > 0 && cardWidth < 215)
+    }
     private var stackTilesVertically: Bool {
-        dynamicTypeSize.isAccessibilitySize || (cardWidth > 0 && cardWidth < 236)
+        dynamicTypeSize.isAccessibilitySize || (cardWidth > 0 && cardWidth < 268)
     }
 
     var body: some View {
@@ -44,7 +47,7 @@ struct LastRunCard: View {
     @ViewBuilder
     private var headerRow: some View {
         let elapsed = LastRunMetricsLogic.elapsedText(last.elapsed)
-        if dynamicTypeSize.isAccessibilitySize {
+        if stackHeaderVertically {
             VStack(alignment: .leading, spacing: 6) {
                 headerLeading
                 elapsedPill(elapsed)
@@ -70,19 +73,9 @@ struct LastRunCard: View {
                     .monospacedDigit()
                     .lineLimit(1)
             } else {
-                Text(statusLook.badge ?? "已完成")
+                Text(statusLook.fallbackTitle)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(statusLook.color)
-            }
-            if let badge = statusLook.badge, last.at > 0 {
-                Text(badge)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(statusLook.color)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(statusLook.color.opacity(0.12), in: Capsule())
-                    .lineLimit(1)
-                    .fixedSize()
             }
         }
     }
@@ -107,13 +100,12 @@ struct LastRunCard: View {
     @ViewBuilder
     private var statusDetailBlock: some View {
         if last.status == "failed" {
-            let msg = (last.error?.isEmpty == false) ? last.error! : "更换未能完成，详情请查看运行日志。"
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.footnote)
+            let reason = (last.error?.isEmpty == false) ? last.error! : "详情请查看运行日志。"
+            VStack(alignment: .leading, spacing: 4) {
+                Text("未完成更换")
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.red)
-                    .padding(.top, 2)
-                Text(msg)
+                Text(reason)
                     .font(.callout)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -123,20 +115,15 @@ struct LastRunCard: View {
             .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         } else if last.status == "stopped" {
             let text = last.copied > 0
-                ? "本次运行中途停止，已更换 \(last.copied) 张壁纸。"
-                : "本次运行在复制壁纸前已停止。"
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "stop.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text(text)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(11)
-            .background(Color.tileBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                ? "中途停止，已更换 \(last.copied) 张壁纸。"
+                : "中途停止，未更换壁纸。"
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(11)
+                .background(Color.tileBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
     }
 
@@ -253,27 +240,16 @@ struct LastRunCard: View {
     }
 
     private var firstBaselineNote: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "sparkles")
-                .font(.subheadline)
-                .foregroundStyle(Color.accentColor)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("已建立新的对比基准")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                Text("下次更换壁纸后，这里会展示与本轮的新旧对比。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(11)
-        .background(Color.tileBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        Text("没有上一轮记录，暂无对比")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(Color.tileBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
-    // MARK: 次级指标微卡片（目录覆盖 / 筛选 / 归档）
+    // MARK: 次级指标微卡片（文件夹覆盖 / 筛选 / 归档）
 
     private struct MetricTile: Identifiable {
         let id: String
@@ -282,7 +258,7 @@ struct LastRunCard: View {
         let title: String
         let primaryValue: String
         let primarySuffix: String?
-        let subtitle: String
+        let subtitle: String?
         let progress: Double?
     }
 
@@ -310,7 +286,7 @@ struct LastRunCard: View {
         if let flt = stats.filter {
             if flt.simulated {
                 let sub = flt.skipped > 0
-                    ? "未删除，跳过 \(flt.skipped) 个目录"
+                    ? "未删除 · 跳过 \(flt.skipped) 个未变文件夹"
                     : "仅模拟筛选，未删除原图"
                 tiles.append(MetricTile(
                     id: "filter",
@@ -324,8 +300,8 @@ struct LastRunCard: View {
                 ))
             } else {
                 let sub = flt.skipped > 0
-                    ? "跳过 \(flt.skipped) 个未变目录"
-                    : (flt.count > 0 ? "已清理不合格原图" : "全部符合画质要求")
+                    ? "跳过 \(flt.skipped) 个未变文件夹"
+                    : (flt.count > 0 ? "已删除不合格原图" : "未删除原图")
                 tiles.append(MetricTile(
                     id: "filter",
                     icon: flt.count > 0 ? "trash.fill" : "checkmark.shield",
@@ -347,7 +323,7 @@ struct LastRunCard: View {
                 title: "归档副本",
                 primaryValue: "\(archived)",
                 primarySuffix: "张",
-                subtitle: "已同步至归档目录",
+                subtitle: nil,
                 progress: nil
             ))
         }
@@ -412,13 +388,15 @@ struct LastRunCard: View {
                 ThinProgressBar(progress: progress)
             }
 
-            Spacer(minLength: 0)
+            if let subtitle = tile.subtitle {
+                Spacer(minLength: 0)
 
-            Text(tile.subtitle)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(11)
@@ -456,22 +434,22 @@ struct LastRunCard: View {
     private struct StatusLook {
         let icon: String
         let color: Color
-        let badge: String?
+        let fallbackTitle: String
 
         init(last: LastRun) {
             switch last.status {
             case "ok":
                 icon = "checkmark.circle.fill"
                 color = .green
-                badge = nil
+                fallbackTitle = "已完成"
             case "stopped":
                 icon = "stop.circle.fill"
                 color = .secondary
-                badge = "中途停止"
+                fallbackTitle = "中途停止"
             default:
                 icon = "exclamationmark.triangle.fill"
                 color = .red
-                badge = "未完成"
+                fallbackTitle = "未完成更换"
             }
         }
     }
@@ -484,15 +462,15 @@ struct LastRunCard: View {
         } else {
             parts.append("上一轮对比")
         }
-        if let badge = statusLook.badge {
-            parts.append(badge)
+        if last.status == "stopped" {
+            parts.append(last.copied > 0 ? "中途停止，已更换 \(last.copied) 张壁纸" : "中途停止，未更换壁纸")
+        } else if last.status == "failed" {
+            parts.append("未完成更换")
+            if let err = last.error, !err.isEmpty {
+                parts.append(err)
+            }
         }
         parts.append("用时 \(LastRunMetricsLogic.elapsedText(last.elapsed))")
-        if last.status == "failed", let err = last.error, !err.isEmpty {
-            parts.append(err)
-        } else if last.status == "stopped", last.copied > 0 {
-            parts.append("已更换 \(last.copied) 张壁纸")
-        }
         if last.failed > 0 {
             parts.append("复制失败 \(last.failed) 张")
         }
@@ -503,7 +481,7 @@ struct LastRunCard: View {
                 if c.approx { text += "，按文件名近似对比" }
                 parts.append(text)
             } else {
-                parts.append("已建立新的对比基准")
+                parts.append("没有上一轮记录，暂无对比")
             }
             if let f = stats.folders, f.total > 0 {
                 let pct = LastRunMetricsLogic.folderCoveragePercentText(covered: f.covered, total: f.total)
@@ -515,7 +493,7 @@ struct LastRunCard: View {
                 var text = flt.simulated
                     ? "模拟筛选 \(flt.count) 张不合格，未删除"
                     : "筛选删除 \(flt.count) 张"
-                if flt.skipped > 0 { text += "，跳过 \(flt.skipped) 个未变目录" }
+                if flt.skipped > 0 { text += "，跳过 \(flt.skipped) 个未变文件夹" }
                 parts.append(text)
             }
             if let archived = stats.archived {

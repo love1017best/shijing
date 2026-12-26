@@ -96,22 +96,18 @@ struct DashboardView: View {
         if case .unpaired = session.connection {
             ConnectionFallback(session: session) { store.remove(session.macID) }
         } else if let dash = session.dashboardSlice {
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-demoLastRun") {
-                List {
-                    lastRunSection(dash.last)
-                    overviewSection(dash)
-                }
-                .contentWidthCap(max: 680)
-            } else {
-                dashboardBody(dash)
-            }
-            #else
             dashboardBody(dash)
-            #endif
         } else {
             ConnectionFallback(session: session)
         }
+    }
+
+    private var demoLastRunOnTop: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-demoLastRun")
+        #else
+        false
+        #endif
     }
 
     @ViewBuilder private func dashboardBody(_ dash: RemoteSession.DashboardSlice) -> some View {
@@ -122,6 +118,9 @@ struct DashboardView: View {
             compactWideLayout(dash)
         case .stacked:
             List {
+                if demoLastRunOnTop {
+                    lastRunSection(dash.last)
+                }
                 connectionSection
                 Section {
                     heroCard(dash, wide: false)
@@ -139,7 +138,9 @@ struct DashboardView: View {
                     presets: dash.minPresets,
                     running: dash.running
                 )
-                lastRunSection(dash.last)
+                if !demoLastRunOnTop {
+                    lastRunSection(dash.last)
+                }
                 overviewSection(dash)
             }
             .contentWidthCap(max: 680)
@@ -169,6 +170,9 @@ struct DashboardView: View {
                 .frame(maxWidth: .infinity)
                 .layoutPriority(1)
                 List {
+                    if demoLastRunOnTop {
+                        lastRunSection(s.last)
+                    }
                     ProfilesSection(
                         session: session,
                         profiles: s.profiles,
@@ -177,7 +181,9 @@ struct DashboardView: View {
                         presets: s.minPresets,
                         running: s.running
                     )
-                    lastRunSection(s.last)
+                    if !demoLastRunOnTop {
+                        lastRunSection(s.last)
+                    }
                     overviewSection(s)
                 }
                 .contentMargins(.leading, gap / 2, for: .scrollContent)
@@ -225,8 +231,13 @@ struct DashboardView: View {
                 .frame(width: leftWidth + safe.leading)
 
                 List {
+                    if demoLastRunOnTop {
+                        lastRunSection(s.last)
+                    }
                     wallsSection(rows: 3)
-                    lastRunSection(s.last)
+                    if !demoLastRunOnTop {
+                        lastRunSection(s.last)
+                    }
                 }
                 .contentMargins(.top, 8, for: .scrollContent)
                 .contentMargins(.leading, gap / 2, for: .scrollContent)
