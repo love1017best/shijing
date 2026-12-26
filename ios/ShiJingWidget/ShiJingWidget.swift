@@ -153,24 +153,32 @@ enum TimelineMaker {
         var altKey: String? = legacyKey != key ? legacyKey : nil
         let accessory = context.family.isAccessory
 
-        // 1. 状态和列表：在线就取新的并缓存，连不上且未离线时尝试短时 Bonjour 重定位，仍取不到用缓存
+        // 1. 状态和列表：在线就取新的并缓存，连不上且未离线时按退避策略尝试短时 Bonjour 重定位，仍取不到用缓存
         var snap: WidgetCache.Snapshot?
         var offlineSince: Date?
         var problem: String?
         var client: APIClient?
-        // App 里打开了离线模式（或只有蜂窝网络且打开了「使用蜂窝网络时离线」）：不发请求，直接用缓存
+        let cachedSnap = WidgetCache.load(key) ?? (legacyKey != key ? WidgetCache.load(legacyKey) : nil)
+        let prevOfflineFailures = cachedSnap?.offlineFailures ?? 0
+        var nextOfflineFailures = prevOfflineFailures
+        // App 里打开了离线模式（或只有蜂窝网络且打开了「使用蜂窝网络时离线」），或系统处于低电量模式：
+        // 不发请求、不扫 Bonjour，直接用手机上的本地缓存。
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let held = await OfflinePrefs.holdNow()
+        let skipNetwork = held || lowPower
         let reqTimeout: TimeInterval = preview ? 2.0 : fastTimeout
         do {
-            if held { throw CancellationError() }
+            if skipNetwork { throw CancellationError() }
             var c = try mac.client()
             let state: RemoteState
             do {
                 state = try await c.state(timeout: reqTimeout)
             } catch {
                 // 旧 IP 连不上时在剩余预算内短时按 Bonjour 寻找新地址，核对后回写共享钥匙串并重试；
-                // 小组件画廊预览（preview）跳过 Bonjour 扫描，避免阻塞画廊并拉高并发内存。
-                if !preview, MacRelocator.isNetworkFailure(error),
+                // 小组件画廊预览（preview）或连续多次离线时跳过 Bonjour 扫描，降低后台射频耗电。
+                if !preview,
+                   WidgetEnergyPolicy.shouldRunBonjourRelocate(offlineFailures: prevOfflineFailures),
+                   MacRelocator.isNetworkFailure(error),
                    let recovered = await MacRelocator.recoverCurrentMac(mac, timeout: 3.0) {
                     mac = recovered
                     key = mac.cacheKey
@@ -183,7 +191,7 @@ enum TimelineMaker {
             }
             // 先读一次本地缓存：wallsRev 与电脑一致时直接复用缓存列表，省去 /api/wallpapers 往返；
             // 锁定屏幕上的功能小组件不用图，不拉列表。
-            let cachedList = (WidgetCache.load(key) ?? (legacyKey != key ? WidgetCache.load(legacyKey) : nil))?.list
+            let cachedList = cachedSnap?.list
             let list: WallpaperList?
             if photo || !accessory {
                 if let cachedList, let rev = state.wallsRev, !rev.isEmpty, cachedList.rev == rev {
@@ -194,25 +202,42 @@ enum TimelineMaker {
             } else {
                 list = cachedList
             }
-            snap = WidgetCache.Snapshot(state: state, list: list, at: now)
+            snap = WidgetCache.Snapshot(state: state, list: list, at: now, offlineFailures: 0)
+            nextOfflineFailures = 0
             WidgetCache.save(snap!, key)
             client = c
             if !preview { RunNotifier.observe(new: state, mac: mac.name, macKey: key) }
         } catch APIError.unauthorized {
             problem = "配对已失效，打开拾景重新配对"
         } catch {
-            snap = WidgetCache.load(key) ?? (legacyKey != key ? WidgetCache.load(legacyKey) : nil)
+            snap = cachedSnap
             offlineSince = snap?.at
+            if !skipNetwork, !preview {
+                nextOfflineFailures = prevOfflineFailures + 1
+                if var updatedSnap = snap {
+                    updatedSnap.offlineFailures = nextOfflineFailures
+                    WidgetCache.save(updatedSnap, key)
+                }
+            }
             if snap == nil {
-                problem = held ? "离线模式：手机上尚无缓存" : "无法连接 \(mac.name)，Mac 可能处于睡眠状态或不在同一网络"
+                if held {
+                    problem = "离线模式：手机上尚无缓存"
+                } else if lowPower {
+                    problem = "低电量模式：手机上尚无缓存"
+                } else {
+                    problem = "无法连接 \(mac.name)，Mac 可能处于睡眠状态或不在同一网络"
+                }
             }
         }
 
         var base = Entry(date: now, mac: mac.name, state: snap?.state, problem: problem)
         base.offlineSince = offlineSince
-        let retry = now.addingTimeInterval(15 * 60)
+        let retryDelay = skipNetwork
+            ? TimeInterval(photo ? 6 * 3600 : 60 * 60)
+            : WidgetEnergyPolicy.offlineRetryDelay(failures: max(1, nextOfflineFailures))
+        let retry = now.addingTimeInterval(retryDelay)
         guard let snap, !(accessory && !photo) else {
-            let running = snap?.state.running == true
+            let running = snap?.state.running == true && !skipNetwork
             return Timeline(entries: [base], policy: .after(running ? now.addingTimeInterval(60) : retry))
         }
 
@@ -230,9 +255,12 @@ enum TimelineMaker {
         let hidden = HiddenWalls.load(macKey: key)
         let rawNames = snap.list?.items.map(\.name) ?? []
         let allNames = hidden.isEmpty ? rawNames : rawNames.filter { !hidden.contains($0) }
-        // 缓存池尽量留住这一批的全部：1 分钟一换时 48 张轮得太快，也没法离线看完整一批。
-        // 一次时间线只新下 `maxNewDownloads` 张，池子小的时候每 15 分钟接着补，慢慢补满。
-        let poolTarget = max(Self.poolTarget, allNames.count)
+        // 缓存池按换图间隔分级：短间隔（1/5 分钟）追平整批以支持完整离线轮播，长间隔适度封顶以减少后台补池唤醒。
+        let poolTarget = WidgetEnergyPolicy.poolTarget(
+            intervalSeconds: interval.rawValue,
+            totalCount: allNames.count,
+            minTarget: Self.poolTarget
+        )
         // 单次遍历缓存目录建立文件名与 mtime 索引，避免时间线构建和 prune 期间触发上千次 fileExists / touch 系统调用。
         var dirIndex = WidgetCache.DirectoryIndex.scan()
         var touchedFiles: Set<String> = []
@@ -298,16 +326,18 @@ enum TimelineMaker {
             }
         }
 
-        // 3. 什么时候再取：离线一刻钟后重试；运行中一分钟；缓存池还没填满时也早点再来（1 分钟轮换要多备几张图）；
+        // 3. 什么时候再取：离线按连续失败次数指数退避（低电量/离线模式则直接按时间线轮完再刷）；运行中一分钟；
+        //    短/中间隔缓存池未满时适度早点来补图，长间隔不额外缩短刷新间隔；
         //    功能小组件最多半小时刷一次状态；壁纸小组件轮完或 6 小时
         let end = Date(timeIntervalSince1970: Double(slot0 + count) * step)
         let filling = client != nil && cachedNames.count < poolTarget
+        let fillInterval = filling ? WidgetEnergyPolicy.fillingRefreshInterval(intervalSeconds: interval.rawValue) : nil
         let next: Date = if client == nil {
-            retry
+            skipNetwork ? min(end, retry) : retry
         } else if running {
             now.addingTimeInterval(60)
-        } else if filling {
-            min(end, now.addingTimeInterval(15 * 60))
+        } else if let fillInterval {
+            min(end, now.addingTimeInterval(fillInterval))
         } else {
             min(end, now.addingTimeInterval(photo ? 6 * 3600 : 30 * 60))
         }
@@ -392,6 +422,8 @@ enum WidgetCache {
         var state: RemoteState
         var list: WallpaperList?
         var at: Date
+        /// 连续离线失败次数，用于指数退避与降低 Bonjour 重定位频次（旧缓存缺失时视为 0）
+        var offlineFailures: Int?
     }
 
     static let dir: URL = {

@@ -98,6 +98,13 @@ final class ImageStore {
         ) { [weak self] _ in
             Task { @MainActor in self?.handlePowerStateChange() }
         }
+        NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleThermalStateChange() }
+        }
         // 清理旧版本（v0.4.20 及以前）平铺在 images/ 根目录的缓存文件，
         // 以及此前异常退出可能留在 tmp/originals/ 的过期临时原图；
         // 挂到 clearTask 上让首次统计磁盘占用和后台缓存都等它删完再量。

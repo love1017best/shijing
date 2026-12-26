@@ -67,15 +67,34 @@ func (a *app) setMountState(dir string, st mountState) {
 
 // checkMounts 在后台检查每个源目录是否可访问。网络卷卡住时 stat 可能阻塞很久，
 // 所以每个目录单独一个 goroutine，3 秒没结果就标成「无响应」；同时按目录对在途探测去重，
-// 防止每分钟定时检查对已挂起卷反复泄漏阻塞在内核 stat 里的线程。
+// 防止重复探测对已挂起卷反复泄漏阻塞在内核 stat 里的线程。
 func (a *app) checkMounts() {
+	a.probeDirs(a.allDirs())
+}
+
+// checkPendingMounts 仅探测当前尚未就绪（未挂载 / 无响应 / 未知）的图库目录，
+// 避免待删原图排队期间反复 stat 已正常挂载的网络卷而阻止 NAS 磁盘休眠。
+func (a *app) checkPendingMounts() {
+	var dirs []string
+	for _, raw := range a.allDirs() {
+		if a.mountStateOf(raw) != mountOK {
+			dirs = append(dirs, raw)
+		}
+	}
+	if len(dirs) == 0 {
+		return
+	}
+	a.probeDirs(dirs)
+}
+
+func (a *app) probeDirs(dirs []string) {
 	if a.mountProbing == nil {
 		a.mountProbing = map[string]bool{}
 	}
 	if a.mountSeq == nil {
 		a.mountSeq = map[string]int{}
 	}
-	for _, raw := range a.allDirs() {
+	for _, raw := range dirs {
 		key := mountKey(raw)
 		if a.mountProbing[key] {
 			continue
@@ -103,7 +122,12 @@ func (a *app) checkMounts() {
 					} else {
 						a.mounts[key] = mountMissing
 					}
-					a.maybeProcessPending() // 图库挂上来了就把排队的删除执行掉
+					if a.unmountedCount() == 0 && !a.checkingMounts() {
+						a.resetPendingProbeBackoff()
+						a.autoRetryAt = time.Time{}
+						a.maybeProcessPending() // 图库挂上来了就把排队的删除执行掉
+						a.maybeAutoRun(time.Now())
+					}
 				})
 			}()
 			select {

@@ -207,11 +207,89 @@ enum WidgetCachePruner {
     }
 }
 
-/// SSE 断线重连退避算法。
+/// SSE 断线重连与 Bonjour 重定位退避算法。
 enum ReconnectBackoff {
-    /// 前几次 15 秒内快速重试；连续失败 8 次以上放宽到 60 秒以省电。
+    /// 前几次 15 秒内快速重试；连续失败 8 次起放宽到 60 秒；14 次起放宽到 300 秒（5 分钟）以降低离线驻留耗电。
     static func nextDelay(current: Double, failures: Int) -> Double {
-        min(current * 2, failures >= 8 ? 60 : 15)
+        let cap: Double
+        if failures >= 14 {
+            cap = 300
+        } else if failures >= 8 {
+            cap = 60
+        } else {
+            cap = 15
+        }
+        return min(current * 2, cap)
+    }
+
+    /// Bonjour 局域网重定位冷却时间：刚断线时 12 秒快速探测，持续离线后逐步拉长到 60 秒与 300 秒。
+    static func relocateCooldown(failures: Int) -> TimeInterval {
+        if failures >= 8 { return 300 }
+        if failures >= 3 { return 60 }
+        return 12
+    }
+}
+
+/// 离线同步相对时间（「刚刚 / N 分钟前 / N 小时前 / N 天前」）的动态刷新调度计算，
+/// 与 `DashboardView.ago(_:now:)` 分段阈值严格对齐，只在文案真正变化的时刻触发一次视图刷新。
+enum RelativeTimeScheduleLogic {
+    static func nextUpdateDate(since at: Date, after current: Date) -> Date {
+        let elapsed = max(0, current.timeIntervalSince(at))
+        if elapsed < 90 {
+            return at.addingTimeInterval(90)
+        }
+        if elapsed < 3600 {
+            let nextMinute = floor(elapsed / 60) + 1
+            return at.addingTimeInterval(nextMinute * 60)
+        }
+        if elapsed < 86400 {
+            let nextHour = floor(elapsed / 3600) + 1
+            return at.addingTimeInterval(nextHour * 3600)
+        }
+        let nextDay = floor(elapsed / 86400) + 1
+        return at.addingTimeInterval(nextDay * 86400)
+    }
+}
+
+/// 小组件能耗与缓存池策略：按换图间隔分级控制缓存池深度与补池唤醒频次，并在离线时指数退避。
+enum WidgetEnergyPolicy {
+    /// 目标缓存池张数：
+    /// - 1 分钟 / 5 分钟短间隔：追平整批（离线可完整轮播）；
+    /// - 15 分钟 / 30 分钟中间隔：最多 96 张（覆盖 24 小时以上不重样）；
+    /// - 1 小时及以上长间隔：最多 48 张（避免后台为低频轮播连续几十次唤醒补满整批）。
+    static func poolTarget(intervalSeconds: Int, totalCount: Int, minTarget: Int = 48) -> Int {
+        guard totalCount > 0 else { return 0 }
+        let cap: Int
+        if intervalSeconds <= 300 {
+            cap = max(minTarget, totalCount)
+        } else if intervalSeconds <= 1800 {
+            cap = max(minTarget, 96)
+        } else {
+            cap = minTarget
+        }
+        return min(totalCount, cap)
+    }
+
+    /// 缓存池未满时是否缩短刷新周期进行后台补池；长间隔返回 nil（随正常时间线节奏自然补图）。
+    static func fillingRefreshInterval(intervalSeconds: Int) -> TimeInterval? {
+        if intervalSeconds <= 300 { return 15 * 60 }
+        if intervalSeconds <= 1800 { return 30 * 60 }
+        return nil
+    }
+
+    /// 连续离线失败时的下一次重试退避：15 分 → 30 分 → 60 分 → 120 分封顶。
+    static func offlineRetryDelay(failures: Int) -> TimeInterval {
+        switch max(1, failures) {
+        case 1: return 15 * 60
+        case 2: return 30 * 60
+        case 3: return 60 * 60
+        default: return 120 * 60
+        }
+    }
+
+    /// 连续离线时降低 Bonjour 重定位扫描频次：首次离线立即扫，之后每 4 次重试扫一次。
+    static func shouldRunBonjourRelocate(offlineFailures: Int) -> Bool {
+        offlineFailures <= 0 || offlineFailures % 4 == 0
     }
 }
 
@@ -504,28 +582,33 @@ enum PreviewGestureLogic {
 enum PrefetchDeferReason: Equatable, Sendable {
     /// 设备处于低电量模式
     case lowPower
+    /// 设备处于较高热状态（`.serious` / `.critical`）
+    case thermal
     /// 当前网络开启了系统低数据模式（`NWPath.isConstrained`）
     case lowData
 
     var statusText: String {
         switch self {
         case .lowPower: "低电量模式下已暂停自动缓存"
+        case .thermal: "设备温度较高，已暂停自动缓存"
         case .lowData: "低数据模式下已暂停自动缓存"
         }
     }
 }
 
-/// 后台离线预取的省电与省流判定。
+/// 后台离线预取的省电、控温与省流判定。
 enum PrefetchPolicy {
     /// 判断本次后台缓存是否应自动暂缓：
-    /// `force == true`（用户手动点「补齐」或调整缓存设置）始终放行；否则优先感知低电量模式，其次低数据模式。
+    /// `force == true`（用户手动点「补齐」或调整缓存设置）始终放行；否则依次感知低电量、高热状态与低数据模式。
     static func autoDeferReason(
         force: Bool,
         lowPower: Bool,
-        constrainedNetwork: Bool
+        constrainedNetwork: Bool,
+        highThermal: Bool = false
     ) -> PrefetchDeferReason? {
         guard !force else { return nil }
         if lowPower { return .lowPower }
+        if highThermal { return .thermal }
         if constrainedNetwork { return .lowData }
         return nil
     }

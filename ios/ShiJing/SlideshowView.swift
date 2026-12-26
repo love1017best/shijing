@@ -275,6 +275,9 @@ struct SlideshowView: View {
         }
         .onChange(of: playing) { syncIdleTimer() }
         .onChange(of: keepAwake) { syncIdleTimer() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            syncIdleTimer()
+        }
         .onChange(of: scenePhase) {
             syncIdleTimer()
             // 仅在真正切到后台时暂停播放；拉下控制/通知中心（.inactive）由播放 .task 和 syncIdleTimer 自动暂挂并在返回后恢复

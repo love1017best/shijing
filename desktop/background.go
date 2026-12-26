@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"desktop/core"
 
@@ -38,6 +39,7 @@ func setupBackground(a *app, win *mygo.Window) {
 	})
 	win.OnShow(func() {
 		a.winVisible.Store(true)
+		a.syncSchedule(time.Now())
 		if !a.running {
 			mygo.App.Dock.SetBadge("")
 		}
@@ -108,6 +110,7 @@ func setupBackground(a *app, win *mygo.Window) {
 func (a *app) hideMain(win *mygo.Window) {
 	a.winVisible.Store(false)
 	a.closeSlideshow(false)
+	a.syncSchedule(time.Now())
 	win.Hide()
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 }
@@ -115,6 +118,7 @@ func (a *app) hideMain(win *mygo.Window) {
 // showMain 叫出主界面：把 Dock 图标和菜单栏的应用菜单恢复回来，窗口显示并切到前台。
 func (a *app) showMain(win *mygo.Window) {
 	a.winVisible.Store(true)
+	a.syncSchedule(time.Now())
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
 	win.Show()
 	mygo.App.Focus()

@@ -43,7 +43,8 @@ final class RemoteConnection {
     /// 上次发起 Bonjour 重定位的时间（限制频率，避免高频扫网）
     private var lastRelocateAt = Date.distantPast
     private var relocating = false
-    private static let relocateCooldown: TimeInterval = 12
+    /// 本轮连接尝试是否已经触发过 Bonjour 扫描，避免 fastProbe 与 catch 连续扫两遍
+    private var attemptRelocated = false
 
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
@@ -140,10 +141,11 @@ final class RemoteConnection {
             applyHold()
             return
         }
-        // 冷启动等首帧就绪、断网恢复、或关闭蜂窝离线后从蜂窝切回 Wi‑Fi 时，立即唤醒退避等待重连
+        // 冷启动等首帧就绪、断网恢复、或关闭蜂窝离线后从蜂窝切回 Wi‑Fi 时，立即重置重定位冷却并唤醒退避等待重连
         let switchedToWiFi = prevCellular && !cellular && hooks.currentConnection() != .live
         if pendingStart || prevDown || switchedToWiFi {
             pendingStart = false
+            lastRelocateAt = .distantPast
             if paused { return } // 后台时不主动连，回前台再 start
             guard !isUnpaired else { return }
             hooks.onConnectionChange(.connecting)
@@ -177,6 +179,9 @@ final class RemoteConnection {
         pathWaitTask?.cancel()
         pathWaitTask = nil
         held = false
+        if force {
+            lastRelocateAt = .distantPast
+        }
         // 回到前台、点了「重试」：事件流连上、收到第一份状态之前都按「正在连接」算。
         if hooks.currentConnection() == .live { hooks.onConnectionChange(.connecting) }
         task?.cancel()
@@ -275,14 +280,17 @@ final class RemoteConnection {
         var failures = 0
         while !Task.isCancelled {
             if !hooks.hasState() { hooks.onConnectionChange(.connecting) }
+            attemptRelocated = false
             // 旧 IP 无人占用时 TCP SYN 超时较长：超过 3 秒仍未收到 SSE 首帧时，在后台并行按 Bonjour 检查新地址
             var fastProbe: Task<Void, Never>?
             let mac = hooks.currentMac()
+            let currentFailures = failures
             if !networkDown, !cellularOnly, hold == nil, mac.serverID != nil || mac.serviceName != nil {
                 fastProbe = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(3))
                     guard !Task.isCancelled, let self else { return }
-                    if await self.tryRelocate() {
+                    self.attemptRelocated = true
+                    if await self.tryRelocate(failures: currentFailures) {
                         if !self.paused, !self.isUnpaired, self.hold == nil {
                             self.start()
                         }
@@ -304,13 +312,14 @@ final class RemoteConnection {
                     }
                     delay = 1
                     failures = 0
+                    lastRelocateAt = .distantPast
                 }
                 // 服务端正常关闭（遥控被关掉、应用退出）：当作断开，稍后重连
                 throw URLError(.networkConnectionLost)
             } catch APIError.unauthorized(let msg) {
                 fastProbe?.cancel()
                 // 旧 IP 被另一台 Mac 占用时也会返回 401：先尝试按 Bonjour 重定位，确认地址没变再取消配对
-                if await tryRelocate() {
+                if await tryRelocate(failures: 0) {
                     delay = 1
                     failures = 0
                     hooks.onConnectionChange(.connecting)
@@ -323,8 +332,9 @@ final class RemoteConnection {
                 if Task.isCancelled { return }
                 failures += 1
                 hooks.onConnectionChange(.offline(Self.describe(error)))
-                // 连不上且在局域网内时，按 serverID / serviceName 通过 Bonjour 查找新地址（带冷却控制）
-                if MacRelocator.isNetworkFailure(error), await tryRelocate() {
+                // 连不上且在局域网内时，按 serverID / serviceName 通过 Bonjour 查找新地址；
+                // 本轮 fastProbe 已经扫过就不再二次扫描，冷却随连续失败次数递增。
+                if !attemptRelocated, MacRelocator.isNetworkFailure(error), await tryRelocate(failures: failures) {
                     delay = 1
                     failures = 0
                     hooks.onConnectionChange(.connecting)
@@ -337,11 +347,12 @@ final class RemoteConnection {
     }
 
     /// 通过 Bonjour 重新查找 Mac 地址并经 /api/info 核对身份；命中后回调会话更新，地址有变化时返回 true。
-    private func tryRelocate() async -> Bool {
+    private func tryRelocate(failures: Int) async -> Bool {
         guard !relocating, !networkDown, !cellularOnly, hold == nil, !isUnpaired else { return false }
         let mac = hooks.currentMac()
         guard mac.serverID != nil || mac.serviceName != nil else { return false }
-        guard Date().timeIntervalSince(lastRelocateAt) >= Self.relocateCooldown else { return false }
+        let cooldown = ReconnectBackoff.relocateCooldown(failures: failures)
+        guard Date().timeIntervalSince(lastRelocateAt) >= cooldown else { return false }
 
         relocating = true
         lastRelocateAt = Date()

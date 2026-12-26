@@ -19,11 +19,12 @@ extension ImageStore {
             prefetchDeferReason = nil
             return
         }
-        // 自动预取遵守系统低电量模式与低数据模式；用户手动点「补齐」或调整缓存设置（force: true）可覆盖执行
+        // 自动预取遵守系统低电量、设备温度与低数据模式；用户手动点「补齐」或调整缓存设置（force: true）可覆盖执行
         if let reason = PrefetchPolicy.autoDeferReason(
             force: force,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            constrainedNetwork: session.constrainedNetwork
+            constrainedNetwork: session.constrainedNetwork,
+            highThermal: Self.isHighThermal
         ) {
             if prefetching, prefetchForced { return }
             stopPrefetchTask()
@@ -70,12 +71,17 @@ extension ImageStore {
             if let hero = effectiveHero {
                 candidates.append(contentsOf: names.filter { $0 != hero }.map { ($0, .hero) })
             }
-            candidates.append(contentsOf: names.map { ($0, .image) })
-            if wantOriginals { candidates.append(contentsOf: names.map { ($0, .original) }) }
+            // 开启「保存原图」时直接跳过 2732 宽大图，避免电脑端重编与双份传输；
+            // 大图预览与离线查看在磁盘已有原图时直接按需下采样显示。
+            if wantOriginals {
+                candidates.append(contentsOf: names.map { ($0, .original) })
+            } else {
+                candidates.append(contentsOf: names.map { ($0, .image) })
+            }
 
             // 先过滤已经在磁盘上的项，既省去无意义的并发任务，也避免已全部存完时误触发「已到上限」
             var queue: [(String, ImageKind)] = []
-            var doneImage = 0
+            var doneImage = wantOriginals ? names.count : 0
             var doneOriginal = 0
             let origPrefix = ImageKind.original.cachePrefix + "-"
             for (n, kind) in candidates {
@@ -172,20 +178,40 @@ extension ImageStore {
         prefetchForced = false
     }
 
-    /// 系统低电量模式切换时同步自动预取：开启时中止进行中的自动预取（不打断手动「补齐」），关闭时若会话在线且未手动暂停则自动恢复。
-    func handlePowerStateChange(isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) {
-        if isLowPower {
+    /// 当前设备是否处于较高热状态（严重或临界发热时暂缓自动后台下载与写盘）。
+    nonisolated static var isHighThermal: Bool {
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical: true
+        default: false
+        }
+    }
+
+    /// 统一同步低电量、设备温度与低数据模式下的自动预取状态：
+    /// 任一限制生效时中止进行中的自动预取（不打断手动「补齐」）；全部解除且在线未手动暂停时自动恢复。
+    private func syncAutoDeferState(
+        session: RemoteSession?,
+        lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+        highThermal: Bool = isHighThermal,
+        constrainedNetwork: Bool? = nil
+    ) {
+        let constrained = constrainedNetwork ?? session?.constrainedNetwork ?? false
+        if let reason = PrefetchPolicy.autoDeferReason(
+            force: false,
+            lowPower: lowPower,
+            constrainedNetwork: constrained,
+            highThermal: highThermal
+        ) {
             if prefetching, !prefetchForced {
                 stopPrefetchTask()
-                prefetchDeferReason = .lowPower
-            } else if !prefetching, !prefetchPaused, !prefetchHitLimit, completedPrefetchKey == nil, lastPrefetchSession != nil {
-                prefetchDeferReason = .lowPower
+                prefetchDeferReason = reason
+            } else if !prefetching, !prefetchPaused, !prefetchHitLimit, completedPrefetchKey == nil, session != nil {
+                prefetchDeferReason = reason
             }
             return
         }
-        if prefetchDeferReason == .lowPower {
+        if prefetchDeferReason != nil {
             prefetchDeferReason = nil
-            if let session = lastPrefetchSession,
+            if let session,
                session.connection == .live,
                !session.offline,
                !session.walls.isEmpty,
@@ -196,29 +222,20 @@ extension ImageStore {
         }
     }
 
-    /// 网络低数据模式（`NWPath.isConstrained`）切换时同步自动预取：进入受限网络时暂停自动预取，解除后若在线则自动恢复。
+    /// 系统低电量模式切换时同步自动预取。
+    func handlePowerStateChange(isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) {
+        syncAutoDeferState(session: lastPrefetchSession, lowPower: isLowPower)
+    }
+
+    /// 设备热状态切换时同步自动预取。
+    func handleThermalStateChange(isHighThermal: Bool = isHighThermal) {
+        syncAutoDeferState(session: lastPrefetchSession, highThermal: isHighThermal)
+    }
+
+    /// 网络低数据模式（`NWPath.isConstrained`）切换时同步自动预取。
     func handleConstrainedNetworkChange(_ constrained: Bool, for session: RemoteSession) {
         lastPrefetchSession = session
-        if constrained {
-            let reason: PrefetchDeferReason = ProcessInfo.processInfo.isLowPowerModeEnabled ? .lowPower : .lowData
-            if prefetching, !prefetchForced {
-                stopPrefetchTask()
-                prefetchDeferReason = reason
-            } else if !prefetching, !prefetchPaused, !prefetchHitLimit, completedPrefetchKey == nil, prefetchDeferReason == nil {
-                prefetchDeferReason = reason
-            }
-            return
-        }
-        if prefetchDeferReason == .lowData {
-            prefetchDeferReason = nil
-            if session.connection == .live,
-               !session.offline,
-               !session.walls.isEmpty,
-               !prefetching,
-               !prefetchPaused {
-                prefetch(session)
-            }
-        }
+        syncAutoDeferState(session: session, constrainedNetwork: constrained)
     }
 
     /// 暂停后台缓存（设置页）。再点「补齐」会重新排队，已经存下的会跳过。

@@ -177,7 +177,37 @@ private func testReconnectBackoffAndModels() throws {
     let d8 = ReconnectBackoff.nextDelay(current: 15, failures: 8)
     let d9 = ReconnectBackoff.nextDelay(current: d8, failures: 9)
     let d10 = ReconnectBackoff.nextDelay(current: d9, failures: 10)
-    try expect([d8, d9, d10] == [30, 60, 60], "连续失败 >= 8 次应放宽至 60s 封顶：\([d8, d9, d10])")
+    try expect([d8, d9, d10] == [30, 60, 60], "连续失败 8..13 次应放宽至 60s 封顶：\([d8, d9, d10])")
+    let d14 = ReconnectBackoff.nextDelay(current: 60, failures: 14)
+    let d15 = ReconnectBackoff.nextDelay(current: d14, failures: 15)
+    let d16 = ReconnectBackoff.nextDelay(current: d15, failures: 16)
+    try expect([d14, d15, d16] == [120, 240, 300], "连续失败 >= 14 次应放宽至 300s 封顶：\([d14, d15, d16])")
+    try expect(ReconnectBackoff.relocateCooldown(failures: 0) == 12, "初始 Bonjour 冷却应为 12s")
+    try expect(ReconnectBackoff.relocateCooldown(failures: 3) == 60, "连续失败 3 次起 Bonjour 冷却应为 60s")
+    try expect(ReconnectBackoff.relocateCooldown(failures: 8) == 300, "连续失败 8 次起 Bonjour 冷却应为 300s")
+
+    // 相对时间动态刷新调度边界
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    try expect(RelativeTimeScheduleLogic.nextUpdateDate(since: t0, after: t0.addingTimeInterval(10)) == t0.addingTimeInterval(90), "刚刚阶段应在 90s 时刷新")
+    try expect(RelativeTimeScheduleLogic.nextUpdateDate(since: t0, after: t0.addingTimeInterval(95)) == t0.addingTimeInterval(120), "分钟阶段应在下一个整分钟刷新")
+    try expect(RelativeTimeScheduleLogic.nextUpdateDate(since: t0, after: t0.addingTimeInterval(3700)) == t0.addingTimeInterval(7200), "小时阶段应在下一个整小时刷新")
+    try expect(RelativeTimeScheduleLogic.nextUpdateDate(since: t0, after: t0.addingTimeInterval(90000)) == t0.addingTimeInterval(172800), "天阶段应在下一个整天刷新")
+
+    // 小组件能耗策略：分级缓存池、补池刷新间隔与离线退避
+    try expect(WidgetEnergyPolicy.poolTarget(intervalSeconds: 60, totalCount: 400) == 400, "1 分钟间隔应追平整批")
+    try expect(WidgetEnergyPolicy.poolTarget(intervalSeconds: 60, totalCount: 20) == 20, "小批次不应超过总张数")
+    try expect(WidgetEnergyPolicy.poolTarget(intervalSeconds: 900, totalCount: 400) == 96, "15 分钟间隔应封顶 96 张")
+    try expect(WidgetEnergyPolicy.poolTarget(intervalSeconds: 3600, totalCount: 400) == 48, "1 小时间隔应封顶 48 张")
+    try expect(WidgetEnergyPolicy.fillingRefreshInterval(intervalSeconds: 60) == 900, "短间隔补池应为 15 分钟")
+    try expect(WidgetEnergyPolicy.fillingRefreshInterval(intervalSeconds: 900) == 1800, "中间隔补池应为 30 分钟")
+    try expect(WidgetEnergyPolicy.fillingRefreshInterval(intervalSeconds: 3600) == nil, "长间隔不应额外压缩刷新间隔")
+    try expect(WidgetEnergyPolicy.offlineRetryDelay(failures: 1) == 900, "离线第 1 次应 15 分钟后重试")
+    try expect(WidgetEnergyPolicy.offlineRetryDelay(failures: 2) == 1800, "离线第 2 次应 30 分钟后重试")
+    try expect(WidgetEnergyPolicy.offlineRetryDelay(failures: 3) == 3600, "离线第 3 次应 60 分钟后重试")
+    try expect(WidgetEnergyPolicy.offlineRetryDelay(failures: 5) == 7200, "离线 4 次起应封顶 120 分钟")
+    try expect(WidgetEnergyPolicy.shouldRunBonjourRelocate(offlineFailures: 0), "首次离线应尝试 Bonjour")
+    try expect(!WidgetEnergyPolicy.shouldRunBonjourRelocate(offlineFailures: 1), "连续离线第 1 次后应跳过 Bonjour")
+    try expect(WidgetEnergyPolicy.shouldRunBonjourRelocate(offlineFailures: 4), "每 4 次离线应重新扫描一次 Bonjour")
 
     // Wallpaper 删除权限与 MacAddress IPv6 拼接
     let normal = makeWall("n.jpg", source: "/Volumes/Media0/n.jpg", sampleOnly: false)
@@ -351,10 +381,13 @@ private func testPreviewGestureLogic() throws {
 private func testPrefetchPolicy() throws {
     try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: false) == nil, "正常状态不应暂缓")
     try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: false) == .lowPower, "低电量应暂缓为 .lowPower")
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: false, highThermal: true) == .thermal, "高热应暂缓为 .thermal")
     try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: true) == .lowData, "低数据应暂缓为 .lowData")
-    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: true) == .lowPower, "低电量应优先于低数据")
-    try expect(PrefetchPolicy.autoDeferReason(force: true, lowPower: true, constrainedNetwork: true) == nil, "手动 force 应覆盖自动暂缓")
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: true, constrainedNetwork: true, highThermal: true) == .lowPower, "低电量应优先于高热与低数据")
+    try expect(PrefetchPolicy.autoDeferReason(force: false, lowPower: false, constrainedNetwork: true, highThermal: true) == .thermal, "高热应优先于低数据")
+    try expect(PrefetchPolicy.autoDeferReason(force: true, lowPower: true, constrainedNetwork: true, highThermal: true) == nil, "手动 force 应覆盖自动暂缓")
     try expect(PrefetchDeferReason.lowPower.statusText == "低电量模式下已暂停自动缓存", "低电量提示文案错误")
+    try expect(PrefetchDeferReason.thermal.statusText == "设备温度较高，已暂停自动缓存", "高热提示文案错误")
     try expect(PrefetchDeferReason.lowData.statusText == "低数据模式下已暂停自动缓存", "低数据提示文案错误")
 }
 

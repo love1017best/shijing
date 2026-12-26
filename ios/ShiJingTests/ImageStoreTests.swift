@@ -80,11 +80,19 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertFalse(ImageStore.shared.prefetching)
         XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .lowData)
 
-        // 切入低电量时更新暂缓原因为 .lowPower；暂停与取消均清空暂缓状态
+        // 切入低电量时更新暂缓原因为 .lowPower；关闭低电量但仍处于低数据模式时应回落为 .lowData
         ImageStore.shared.handlePowerStateChange(isLowPower: true)
         XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .lowPower)
 
         ImageStore.shared.handlePowerStateChange(isLowPower: false)
+        XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .lowData)
+
+        // 切入高温状态时更新为 .thermal；降温且退出低数据模式后清空暂缓原因
+        ImageStore.shared.handleThermalStateChange(isHighThermal: true)
+        XCTAssertEqual(ImageStore.shared.prefetchDeferReason, .thermal)
+
+        session.constrainedNetwork = false
+        ImageStore.shared.handleThermalStateChange(isHighThermal: false)
         XCTAssertNil(ImageStore.shared.prefetchDeferReason)
 
         ImageStore.shared.handleConstrainedNetworkChange(true, for: session)

@@ -160,75 +160,36 @@ func main() {
 		win.OnLeaveFullScreen(func() {
 			a.slideEnteredFS = false
 		})
-		stopCh := make(chan struct{})
+		// 统一按需事件驱动调度器：合并幻灯片、概览横幅轮播、待删原图探测与定时自动换壁纸；
+		// 窗口隐藏且未启用自动换、无待删原图时完全阻塞休眠（0 idle wakeups）。
+		a.sched = newBgScheduler(scheduleCallbacks{
+			onSlide: func(now time.Time) {
+				win.Update(func() {
+					if win.IsVisible() {
+						a.tickSlideshow(now)
+					}
+					a.syncSchedule(time.Now())
+				})
+			},
+			onHero: func(now time.Time) {
+				win.Update(func() {
+					if win.IsVisible() && !a.slideOpen {
+						a.runScheduledHero(now)
+					}
+					a.syncSchedule(time.Now())
+				})
+			},
+			onMaint: func(now time.Time) {
+				a.update(func() {
+					a.runScheduledMaintenance(now)
+				})
+			},
+		})
 		a.stopTimers = func() {
-			select {
-			case <-stopCh:
-			default:
-				close(stopCh)
-			}
+			a.sched.Stop()
 			awake.Set(false)
 		}
-		// 定时自动换壁纸：必须在 win 初始化完成后再启动，避免与 win 赋值发生数据竞争。
-		// 有待删原图排队时顺手再查一遍图库挂上没、挂上了就执行。
-		go func() {
-			tk := time.NewTicker(time.Minute)
-			defer tk.Stop()
-			for {
-				select {
-				case <-stopCh:
-					return
-				case now := <-tk.C:
-					a.update(func() {
-						a.maybeProcessPending()
-						if len(a.pending) > 0 {
-							a.checkMounts()
-						}
-						a.maybeAutoRun(now)
-					})
-				}
-			}
-		}()
-		// 概览横幅轮播：窗口隐藏或幻灯片打开时通过 atomic 直接跳过，不唤醒主线程
-		go func(w *mygo.Window) {
-			tk := time.NewTicker(heroInterval)
-			defer tk.Stop()
-			for {
-				select {
-				case <-stopCh:
-					return
-				case <-tk.C:
-					if !a.winVisible.Load() || a.slideOpenAtomic.Load() {
-						continue
-					}
-					w.Update(func() {
-						if w.IsVisible() && !a.slideOpen {
-							a.advanceHero()
-						}
-					})
-				}
-			}
-		}(win)
-		// 幻灯片定时驱动：只在到期（切图 / 控制条自动隐藏 / 时钟翻分钟）时唤醒主线程，空闲秒数直接跳过
-		go func(w *mygo.Window) {
-			tk := time.NewTicker(time.Second)
-			defer tk.Stop()
-			for {
-				select {
-				case <-stopCh:
-					return
-				case now := <-tk.C:
-					if !a.winVisible.Load() || !a.slideOpenAtomic.Load() || now.UnixNano() < a.slideNextWakeNano.Load() {
-						continue
-					}
-					w.Update(func() {
-						if w.IsVisible() {
-							a.tickSlideshow(now)
-						}
-					})
-				}
-			}
-		}(win)
+		a.syncSchedule(time.Now())
 		setupBackground(a, win)
 		setupMenu(a, win)
 		setupTray(a)

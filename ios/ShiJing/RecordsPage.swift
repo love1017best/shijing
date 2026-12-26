@@ -109,7 +109,7 @@ struct RecordsCacheNote: View {
     let at: Date
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+        TimelineView(RelativeTimeTimelineSchedule(since: at)) { ctx in
             Label {
                 Text(session.offline
                      ? "离线 · 上次同步于 \(DashboardView.ago(at, now: ctx.date))"

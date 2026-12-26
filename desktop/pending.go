@@ -107,6 +107,7 @@ func (a *app) enqueuePending(wall, src string) {
 		a.pending = append(a.pending, e)
 		a.savePending()
 	}
+	a.resetPendingProbeBackoff()
 	if a.pendingBusy {
 		a.pendingMu.Lock()
 		delete(a.pendingCanceled, src)

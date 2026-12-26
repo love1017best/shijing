@@ -1,6 +1,26 @@
 import SwiftUI
 import UIKit
 
+/// 相对时间动态刷新调度器：按「刚刚 → 分钟 → 小时 → 天」边界精准触发一次重绘，替代固定 30 秒周期刷新。
+struct RelativeTimeTimelineSchedule: TimelineSchedule {
+    let since: Date
+
+    struct Entries: Sequence, IteratorProtocol, Sendable {
+        let since: Date
+        var nextDate: Date
+
+        mutating func next() -> Date? {
+            let current = nextDate
+            nextDate = RelativeTimeScheduleLogic.nextUpdateDate(since: since, after: current)
+            return current
+        }
+    }
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
+        Entries(since: since, nextDate: startDate)
+    }
+}
+
 /// 独立的概览横幅容器：隔离 10 秒自动轮播的 `slideName` 状态，避免每次轮播重建整个概览页与壁纸网格。
 struct HeroCardContainer<WideContent: View, StackedContent: View>: View {
     let session: RemoteSession

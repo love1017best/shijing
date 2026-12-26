@@ -367,7 +367,7 @@ struct DashboardView: View {
         if case .offline(let msg) = session.connection, let hold = session.hold {
             Section {
                 if let at = session.snapshotAt {
-                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    TimelineView(RelativeTimeTimelineSchedule(since: at)) { ctx in
                         NoticeRow(icon: "wifi.slash",
                                   title: "离线模式 · \(Self.ago(at, now: ctx.date))同步",
                                   detail: msg + "只能查看已缓存的图片。" + queuedNote,
@@ -386,7 +386,7 @@ struct DashboardView: View {
         } else if case .offline(let msg) = session.connection {
             Section {
                 if let at = session.snapshotAt {
-                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    TimelineView(RelativeTimeTimelineSchedule(since: at)) { ctx in
                         NoticeRow(icon: "wifi.exclamationmark", title: "离线 · \(Self.ago(at, now: ctx.date))同步",
                                   detail: "正在重新连接，只能查看已缓存的图片。" + queuedNote)
                     }

@@ -136,6 +136,7 @@ func (a *app) closeSlideshow(restoreFS bool) {
 	a.slideOpen = false
 	a.slideOpenAtomic.Store(false)
 	a.slideNextWakeNano.Store(math.MaxInt64)
+	a.syncSchedule(time.Now())
 	a.slidePlaying = false
 	a.slideSlots = [2]string{}
 	a.slideWaitSince = time.Time{}
@@ -267,6 +268,7 @@ func (a *app) slideNextWake(now time.Time) int64 {
 
 func (a *app) syncSlideWake(now time.Time) {
 	a.slideNextWakeNano.Store(a.slideNextWake(now))
+	a.syncSchedule(now)
 }
 
 // slideNextWall 返回下一张要播放的图片路径（用于预取和判断大图是否就绪）。
