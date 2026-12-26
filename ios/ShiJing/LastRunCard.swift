@@ -13,7 +13,7 @@ struct LastRunCard: View {
 
     private var statusLook: StatusLook { StatusLook(last: last) }
     private var stackHeaderVertically: Bool {
-        dynamicTypeSize.isAccessibilitySize || (cardWidth > 0 && cardWidth < 215)
+        dynamicTypeSize.isAccessibilitySize || (cardWidth > 0 && cardWidth < 220)
     }
     private var stackTilesVertically: Bool {
         dynamicTypeSize.isAccessibilitySize || (cardWidth > 0 && cardWidth < 268)
@@ -62,7 +62,7 @@ struct LastRunCard: View {
     }
 
     private var headerLeading: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             Image(systemName: statusLook.icon)
                 .font(.subheadline)
                 .foregroundStyle(statusLook.color)
@@ -72,6 +72,7 @@ struct LastRunCard: View {
                     .foregroundStyle(.primary)
                     .monospacedDigit()
                     .lineLimit(1)
+                    .minimumScaleFactor(0.9)
             } else {
                 Text(statusLook.fallbackTitle)
                     .font(.subheadline.weight(.medium))
@@ -81,18 +82,14 @@ struct LastRunCard: View {
     }
 
     private func elapsedPill(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "clock")
-                .font(.caption2)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .monospacedDigit()
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(Color.primary.opacity(0.055), in: Capsule())
-        .fixedSize()
+        Text(text)
+            .font(.caption.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Color.primary.opacity(0.055), in: Capsule())
+            .fixedSize()
     }
 
     // MARK: 停止 / 失败 / 复制失败提示
