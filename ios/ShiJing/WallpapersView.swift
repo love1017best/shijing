@@ -5,7 +5,7 @@ struct WallGrid: View {
     let session: RemoteSession
     /// 只显示前几行（概览里用），nil 显示全部
     var rows: Int? = nil
-    var minThumb: CGFloat = 104
+    var minThumb: CGFloat = WallGridLayoutLogic.overviewMinThumb
     /// 点一张时由外面打开预览（概览页这样做，转屏不会丢）；nil 时自己弹
     var onOpen: ((Wallpaper) -> Void)? = nil
     /// 只显示这些（「全部壁纸」页搜索、目录筛选之后）；nil 显示壁纸文件夹里的全部
@@ -21,10 +21,12 @@ struct WallGrid: View {
     @State private var confirmDelete: Wallpaper?
     @State private var width: CGFloat = 0
 
-    private static let gap: CGFloat = 6
+    private static let gap: CGFloat = WallGridLayoutLogic.defaultGap
 
     /// 列数按实际宽度算：每张不窄于 minThumb。概览里按整行取图，不会剩半行。
-    private var columns: Int { max(2, Int((width + Self.gap) / (minThumb + Self.gap))) }
+    private var columns: Int {
+        WallGridLayoutLogic.columns(width: width, minThumb: minThumb, gap: Self.gap)
+    }
 
     private var list: [Wallpaper] { walls ?? session.walls }
 

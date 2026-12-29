@@ -11,6 +11,43 @@ extension ImageStore {
         return f
     }
 
+    /// 按优先级定位本地磁盘缓存文件：`.image` 永远优先原图，其次才读 2732 宽大图；
+    /// `.thumb` / `.hero` 优先读本档，离线缺少本档时回退原图。
+    nonisolated static func preferredDiskFile(macID: String, name: String, kind: ImageKind, offline: Bool) -> URL? {
+        let fm = FileManager.default
+        for candidate in HighResCacheMode.diskLookupOrder(for: kind, offline: offline) {
+            if let f = diskFile(macID, name, candidate), fm.fileExists(atPath: f.path) {
+                return f
+            }
+        }
+        return nil
+    }
+
+    /// 清理所有 Mac 子目录中同一张壁纸同时存在原图和大图时的冗余大图文件（保留原图，不动只有单份的文件）。
+    nonisolated static func deduplicateOverlappingHighRes() {
+        guard let root = rootDiskDir else { return }
+        let fm = FileManager.default
+        let subs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        let origPrefix = ImageKind.original.cachePrefix + "-"
+        let imagePrefix = ImageKind.image.cachePrefix + "-"
+        for dir in subs {
+            let isDir = (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard isDir else { continue }
+            let items = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            var origNames = Set<String>()
+            for n in items where n.hasPrefix(origPrefix) {
+                origNames.insert(String(n.dropFirst(origPrefix.count)))
+            }
+            guard !origNames.isEmpty else { continue }
+            for n in items where n.hasPrefix(imagePrefix) {
+                let stem = String(n.dropFirst(imagePrefix.count))
+                if origNames.contains(stem) {
+                    try? fm.removeItem(at: dir.appending(path: n))
+                }
+            }
+        }
+    }
+
     /// 壁纸列表变了：删掉这台 Mac 目录里不在这批里的缓存，并顺手清掉旧版本留在根目录的平铺文件。
     /// 按 Mac 分目录、按文件名认：切换 Mac 不互相清，同一张图换了批还在。
     nonisolated static func keepOnly(macID: String, names: [String]) {
@@ -165,11 +202,15 @@ extension ImageStore {
         prefetchDeferReason = nil
         prefetchDone = 0
         prefetchTotal = 0
-        prefetchOriginalDone = 0
+        prefetchKind = Self.highResCacheMode.imageKind
         completedPrefetchKey = nil
-        thumbCache.removeAllObjects()
-        largeCache.removeAllObjects()
         let clearAll = kinds.count == ImageKind.allCases.count
+        if clearAll || kinds.contains(.thumb) {
+            thumbCache.removeAllObjects()
+        }
+        if clearAll || kinds.contains(where: \.isLarge) {
+            largeCache.removeAllObjects()
+        }
         let prev = clearTask
         clearGen &+= 1
         clearTask = Task.detached(priority: .utility) {
@@ -185,13 +226,36 @@ extension ImageStore {
         }
     }
 
-    private nonisolated static func removeFiles(_ macID: String, _ kind: ImageKind) {
+    nonisolated static func removeFiles(_ macID: String, _ kind: ImageKind) {
         guard let dir = diskDir(for: macID) else { return }
         let prefix = kind.cachePrefix + "-"
         let items = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         for f in items where f.hasPrefix(prefix) {
             try? FileManager.default.removeItem(at: dir.appending(path: f))
         }
+    }
+
+    /// 删除指定壁纸某一档的磁盘缓存文件，返回释放的字节数。
+    @discardableResult
+    nonisolated static func removeDiskFile(_ macID: String, _ name: String, _ kind: ImageKind) -> Int64 {
+        guard let f = diskFile(macID, name, kind) else { return 0 }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: f.path) else { return 0 }
+        let size = Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        try? fm.removeItem(at: f)
+        return size
+    }
+
+    /// 将下载到临时位置的原图落盘，并顺手移除同名 `.image` 大图缓存，避免同一张图在磁盘存两份。
+    nonisolated static func installOriginal(from tmp: URL, macID: String, name: String) -> (bytes: Int64, freedBytes: Int64)? {
+        guard let f = diskFile(macID, name, .original) else { return nil }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: f.path) { try? fm.removeItem(at: f) }
+        guard (try? fm.moveItem(at: tmp, to: f)) != nil else { return nil }
+        let bytes = Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let freed = removeDiskFile(macID, name, .image)
+        return (bytes, freed)
     }
 
     #if DEBUG
@@ -209,17 +273,12 @@ extension ImageStore {
            let data = img.jpegData(compressionQuality: 0.7) {
             Self.writeDisk(macID, hero, .hero, data)
         }
-        // 设置 › 离线 › 大图那一行：只种几张，看有数字的样子
-        for n in names.prefix(names.count / 3) {
-            guard let img = Self.demoImage(n, large: true),
-                  let data = img.jpegData(compressionQuality: 0.8) else { continue }
-            Self.writeDisk(macID, n, .image, data)
-        }
-        // 设置 › 离线 › 原图那一行：种一半的「原图」，看有数字的样子
+        // 设置 › 离线 › 高清缓存那一行：按当前模式只种对应一档（绝不同时种大图和原图）
+        let highKind = Self.highResCacheMode.imageKind
         for n in names.prefix(names.count / 2) {
             guard let img = Self.demoImage(n, large: true),
                   let data = img.jpegData(compressionQuality: 0.8) else { continue }
-            Self.writeDisk(macID, n, .original, data)
+            Self.writeDisk(macID, n, highKind, data)
         }
     }
     #endif
@@ -255,11 +314,18 @@ extension ImageStore {
 
     @discardableResult
     nonisolated static func writeDisk(_ macID: String, _ name: String, _ kind: ImageKind, _ data: Data) -> Bool {
+        // 已有原图时不重复写入 2732 宽大图，避免单张壁纸在磁盘同时占两份空间
+        if kind == .image, cachedOriginal(macID: macID, name: name) != nil {
+            return false
+        }
         guard let f = diskFile(macID, name, kind) else { return false }
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: f, options: .atomic)
+            if kind == .original {
+                _ = removeDiskFile(macID, name, .image)
+            }
             return true
         } catch {
             return false

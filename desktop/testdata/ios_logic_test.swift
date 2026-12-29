@@ -462,6 +462,48 @@ private func testImageDecodeCapLogic() throws {
     try expect(!ImageDecodeCapLogic.needsUpgrade(loadedCap: 0, targetCap: 0), "无效目标上限不应触发升级")
 }
 
+private func testWallGridLayoutLogic() throws {
+    // 零宽度 / 极窄窗口保底 2 列
+    try expect(WallGridLayoutLogic.columns(width: 0) == 2, "零宽度应保底 2 列")
+    try expect(WallGridLayoutLogic.columns(width: 280) == 2, "280pt 窄屏应为 2 列")
+
+    // iPhone Duo 外屏竖屏（真机 313pt / 模拟器 322pt）与普通 iPhone 竖屏（315-370pt）稳定 3 列
+    try expect(WallGridLayoutLogic.columns(width: 313) == 3, "Duo 外屏竖屏真机 313pt 应显示 3 列")
+    try expect(WallGridLayoutLogic.columns(width: 322) == 3, "Duo 外屏竖屏模拟器 322pt 应显示 3 列")
+    try expect(WallGridLayoutLogic.columns(width: 333) == 3, "普通 iPhone 竖屏 333pt 应显示 3 列")
+    try expect(WallGridLayoutLogic.columns(width: 370) == 3, "大屏 iPhone 竖屏 370pt 应保持 3 列")
+
+    // 宽屏 / 横屏按可用宽度扩展列数
+    try expect(WallGridLayoutLogic.columns(width: 450) == 4, "450pt 应显示 4 列")
+    try expect(WallGridLayoutLogic.columns(width: 534) == 5, "Duo 外屏横屏 534pt 应显示 5 列")
+
+    // 「全部壁纸」页自定义 minThumb = 120
+    try expect(WallGridLayoutLogic.columns(width: 350, minThumb: 120) == 2, "全部壁纸页 350pt 应为 2 列")
+    try expect(WallGridLayoutLogic.columns(width: 400, minThumb: 120) == 3, "全部壁纸页 400pt 应为 3 列")
+}
+
+private func testHighResCacheMode() throws {
+    try expect(HighResCacheMode(originalsEnabled: true) == .original, "originalsEnabled=true 应映射为 .original")
+    try expect(HighResCacheMode(originalsEnabled: false) == .preview, "originalsEnabled=false 应映射为 .preview")
+    try expect(HighResCacheMode.original.imageKind == .original, "原图模式对应 .original")
+    try expect(HighResCacheMode.original.exclusiveOtherKind == .image, "原图模式互斥档位应为 .image")
+    try expect(HighResCacheMode.preview.imageKind == .image, "预览模式对应 .image")
+    try expect(HighResCacheMode.preview.exclusiveOtherKind == .original, "预览模式互斥档位应为 .original")
+
+    // 原图模式下前台按需加载 .image 仅进内存、不写盘，避免与后台原图重复
+    try expect(!HighResCacheMode.original.shouldPersistOnDemand(.image), "原图模式不应将前台 .image 写盘")
+    try expect(HighResCacheMode.original.shouldPersistOnDemand(.thumb), "原图模式应照常持久化缩略图")
+    try expect(HighResCacheMode.original.shouldPersistOnDemand(.hero), "原图模式应照常持久化横幅")
+    try expect(HighResCacheMode.preview.shouldPersistOnDemand(.image), "预览模式应将前台 .image 写盘")
+
+    // 读盘优先级：.image 始终优先原图；缩略图/横幅离线回退原图
+    try expect(HighResCacheMode.diskLookupOrder(for: .image, offline: false) == [.original, .image], "在线看大图应优先读原图")
+    try expect(HighResCacheMode.diskLookupOrder(for: .image, offline: true) == [.original, .image], "离线看大图应优先读原图")
+    try expect(HighResCacheMode.diskLookupOrder(for: .thumb, offline: false) == [.thumb], "在线缩略图只读本档")
+    try expect(HighResCacheMode.diskLookupOrder(for: .thumb, offline: true) == [.thumb, .original], "离线缩略图应回退原图")
+    try expect(HighResCacheMode.diskLookupOrder(for: .hero, offline: true) == [.hero, .original], "离线横幅应回退原图")
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -477,6 +519,8 @@ struct IOSLogicTestMain {
             try testPrefetchPolicy()
             try testLastRunMetricsLogic()
             try testImageDecodeCapLogic()
+            try testWallGridLayoutLogic()
+            try testHighResCacheMode()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

@@ -169,7 +169,7 @@ extension RemoteSession {
     // MARK: 存原图到相册
 
     /// 从电脑下载原文件，原样存进相册（不重新编码，保留原分辨率和 EXIF）。
-    /// 离线时用手机上存着的那份原图（设置 › 离线 › 保存原图），没存过就只能等连上电脑。
+    /// 离线时用手机上存着的那份原图（设置 › 离线 › 高清缓存选择「原图」），没存过就只能等连上电脑。
     func saveOriginal(_ w: Wallpaper) async {
         guard !isBlockingInteraction else { return }
         let live = connection == .live
@@ -179,7 +179,7 @@ extension RemoteSession {
             case .connecting:
                 actionError = "正在连接电脑，连接后再试一次。"
             case .offline:
-                actionError = "无法连接到电脑，这张原图也没有保存在手机上。可以在「设置 › 离线」中打开「保存原图」并补齐，或连接电脑后再保存。"
+                actionError = "无法连接到电脑，这张原图也没有保存在手机上。可以在「设置 › 离线」中将高清缓存设为「原图」并补齐，或连接电脑后再保存。"
             case .unpaired(let msg):
                 actionError = msg
             case .live:

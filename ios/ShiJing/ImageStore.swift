@@ -4,10 +4,10 @@ import UIKit
 /// 壁纸图片的内存缓存和加载：同一张同时只请求一次，缩略图和大图分开存。
 ///
 /// 下载下来的图还会写到磁盘，连不上 Mac 时图片也还看得见。缓存**不分批次**：一个目录，
-/// 每张壁纸按文件名存几份（`thumb-` 360 宽、`hero-` 1600、`image2732-` 2732、`original-` 原文件），
+/// 每张壁纸按文件名存几份（`thumb-` 360 宽、`hero-` 1600，以及互斥二选一的 `image2732-` 预览图或 `original-` 原文件），
 /// 壁纸列表变了就删掉不在这批里的——同一张图换了批还在，不用重下。
 ///
-/// 后台缓存是一个队列：缩略图 → 横幅 → 整批大图 →（开了「保存原图」时）原图，一个「缓存上限」卡着。
+/// 后台缓存是一个队列：缩略图 → 横幅 → 高清图（原图或预览图二选一），一个「缓存上限」卡着。
 @MainActor
 @Observable
 final class ImageStore {
@@ -48,12 +48,12 @@ final class ImageStore {
 
     // 后台缓存的状态（设置页显示）
     var prefetching = false
-    /// 这一批已经存下来的大图张数（设置页「大图缓存」那个数）
+    /// 这一批已经存下来的高清图张数（按当前模式计：原图或大图）
     var prefetchDone = 0
-    /// 这一批的总张数（大图和原图各算这么多，不翻倍——用户按「一批多少张」理解）
+    /// 这一批的总张数（按壁纸张数计）
     var prefetchTotal = 0
-    /// 原图存了多少张（开了「保存原图」才有）
-    var prefetchOriginalDone = 0
+    /// 本轮后台缓存的高清档位（`.original` 或 `.image`）
+    var prefetchKind: ImageKind = .image
     /// 这一轮因为到了上限提前停了
     var prefetchHitLimit = false
     /// 用户手动暂停了
@@ -64,12 +64,17 @@ final class ImageStore {
     /// 缓存上限（GB），存在手机上，和电脑上的设置无关
     nonisolated static let cacheLimitKey = "offlineCacheLimitGB"
     nonisolated static let defaultCacheLimitGB = 10
-    /// 设置里「保存原图」的开关：打开后后台队列最后会把原文件也存下来，离线能存相册、分享原图
+    /// 高清缓存模式持久化的 UserDefaults 键（沿用旧键名 `cacheOriginals`，true 表示原图、false 表示预览图，避免升级丢设置）
     nonisolated static let cacheOriginalsKey = "cacheOriginals"
 
-    /// 打开了「保存原图」。
+    /// 是否选择缓存原图。
     nonisolated static var originalsEnabled: Bool {
         UserDefaults.standard.bool(forKey: cacheOriginalsKey)
+    }
+
+    /// 当前高清缓存模式（原图与预览图互斥二选一）。
+    nonisolated static var highResCacheMode: HighResCacheMode {
+        HighResCacheMode(originalsEnabled: originalsEnabled)
     }
 
     /// 上限换成字节；没设过就是默认的 10 GB。
@@ -105,13 +110,15 @@ final class ImageStore {
         ) { [weak self] _ in
             Task { @MainActor in self?.handleThermalStateChange() }
         }
-        // 清理旧版本（v0.4.20 及以前）平铺在 images/ 根目录的缓存文件，
-        // 以及此前异常退出可能留在 tmp/originals/ 的过期临时原图；
+        // 清理旧版本（v0.4.20 及以前）平铺在 images/ 根目录的缓存文件、
+        // 此前异常退出可能留在 tmp/originals/ 的过期临时原图，
+        // 以及升级前同时缓存了原图和 2732 宽大图时的冗余大图副本；
         // 挂到 clearTask 上让首次统计磁盘占用和后台缓存都等它删完再量。
         clearGen &+= 1
         clearTask = Task.detached(priority: .utility) {
             Self.purgeLegacyRootFiles()
             Self.purgeStaleTempOriginals()
+            Self.deduplicateOverlappingHighRes()
         }
     }
 
@@ -246,17 +253,10 @@ final class ImageStore {
                 var localFile: URL?
                 let offline = session.offline
                 if !demo {
-                    // 手机上存过这张的原图：大图不用再下载（离线时缩略图、横幅也用原图缩）。
-                    // 在线时网格的缩略图照常下载，一张才几十 KB，从几十 MB 的原图现缩反而拖慢滚动。
-                    let allowOriginalFallback = offline || kind == .image
+                    // 优先读磁盘：查看 .image 时原图永远优先（有原图直接按屏幕清晰度流式下采样解码），
+                    // 离线时缩略图与横幅在缺少本档时也可回退原图。
                     let found = await Task.detached(priority: .userInitiated) { () -> URL? in
-                        if let f = Self.diskFile(macID, name, kind), FileManager.default.fileExists(atPath: f.path) {
-                            return f
-                        }
-                        if allowOriginalFallback, let f = Self.cachedOriginal(macID: macID, name: name) {
-                            return f
-                        }
-                        return nil
+                        Self.preferredDiskFile(macID: macID, name: name, kind: kind, offline: offline)
                     }.value
                     if let found {
                         localFile = found
@@ -266,8 +266,9 @@ final class ImageStore {
                         do {
                             let d = try await client.imageData(name, kind: kind)
                             data = d
-                            if !Task.isCancelled {
-                                // 后台异步写盘（保留服务端下发的完整尺寸 JPEG），与 .userInitiated 解码并行不阻塞上屏
+                            if !Task.isCancelled, Self.highResCacheMode.shouldPersistOnDemand(kind) {
+                                // 后台异步写盘（保留服务端下发的完整尺寸 JPEG），与 .userInitiated 解码并行不阻塞上屏；
+                                // 原图模式下前台拉取 .image 仅进内存缓存，避免与后台下载的原图在磁盘重复存两份。
                                 Task.detached(priority: .utility) { Self.writeDisk(macID, name, kind, d) }
                             }
                         } catch {

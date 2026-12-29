@@ -724,3 +724,68 @@ enum ImageDecodeCapLogic {
         return loadedCap <= 0 || targetCap > loadedCap
     }
 }
+
+/// 缩略图网格列数计算：根据可用宽度、最小缩略图宽和间距计算整行显示的列数（至少 2 列）。
+enum WallGridLayoutLogic {
+    static let defaultGap: CGFloat = 6
+    /// 概览网格单格最小宽：保证 iPhone Duo 外屏竖屏（真机 313pt / 模拟器 322pt）与普通 iPhone 竖屏稳定显示 3 列。
+    static let overviewMinThumb: CGFloat = 96
+
+    static func columns(
+        width: CGFloat,
+        minThumb: CGFloat = overviewMinThumb,
+        gap: CGFloat = defaultGap
+    ) -> Int {
+        guard width.isFinite, width > 0, minThumb > 0, gap >= 0 else { return 2 }
+        return max(2, Int((width + gap) / (minThumb + gap)))
+    }
+}
+
+/// 离线高清缓存模式：原图与 2732 宽预览图互斥二选一，避免磁盘重复缓存两份。
+enum HighResCacheMode: String, CaseIterable, Sendable {
+    /// 省空间预览图（2732 宽 JPEG），占用空间更少；离线时不支持存相册和分享原图。
+    case preview
+    /// 图库原始文件，画质最高；查看大图时按屏幕清晰度直接下采样，离线可存相册和分享。
+    case original
+
+    init(originalsEnabled: Bool) {
+        self = originalsEnabled ? .original : .preview
+    }
+
+    var originalsEnabled: Bool { self == .original }
+
+    /// 当前模式应当缓存的高清图片档位。
+    var imageKind: ImageKind {
+        switch self {
+        case .preview: .image
+        case .original: .original
+        }
+    }
+
+    /// 与当前模式互斥、需要清理的另一档高清图片类型。
+    var exclusiveOtherKind: ImageKind {
+        switch self {
+        case .preview: .original
+        case .original: .image
+        }
+    }
+
+    /// 前台在线按需加载 `kind` 后是否应当写入磁盘：
+    /// 原图模式下前台拉取 `.image` 仅用于内存快速预览，不写盘以免与后台原图重复占用磁盘。
+    func shouldPersistOnDemand(_ kind: ImageKind) -> Bool {
+        if kind == .image && self == .original { return false }
+        return true
+    }
+
+    /// 磁盘查找顺序：`.image` 始终优先命中原图；其他档位优先本档，离线时允许回退原图。
+    static func diskLookupOrder(for kind: ImageKind, offline: Bool) -> [ImageKind] {
+        switch kind {
+        case .image:
+            return [.original, .image]
+        case .original:
+            return [.original]
+        case .thumb, .hero:
+            return offline ? [kind, .original] : [kind]
+        }
+    }
+}

@@ -173,7 +173,7 @@ struct UndoRemoveButton: View {
 }
 
 /// 分享 / 存原图：先从电脑下载原文件（不是 2732 宽的预览图），下完弹系统分享面板（里面有「存储图像」）。
-/// 离线时用手机上存过的那份原图（设置 › 离线 › 保存原图）。
+/// 离线时用手机上存过的那份原图（设置 › 离线 › 高清缓存选择「原图」）。
 struct ShareOriginalButton: View {
     let session: RemoteSession
     let wall: Wallpaper

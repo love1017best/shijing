@@ -3,8 +3,8 @@ import Foundation
 // MARK: - 后台缓存队列
 
 extension ImageStore {
-    /// 把这一批壁纸存到手机上：缩略图（网格立刻有得看）→ 横幅 → 整批 2732 宽的大图 →（开关开着）原图。
-    /// 一个队列、一个上限，超了就不再往后存。换批、重新连上时调用；已经存下的会跳过。
+    /// 把这一批壁纸存到手机上：缩略图（网格立刻有得看）→ 横幅 → 当前模式对应的高清图（原图或预览图二选一）。
+    /// 一个队列、一个上限，超了就不再往后存。换批、重新连上或切换高清缓存模式时调用；已经存下的会跳过。
     func prefetch(_ session: RemoteSession, force: Bool = false) {
         #if DEBUG
         if demo { return }
@@ -12,8 +12,9 @@ extension ImageStore {
         lastPrefetchSession = session
         guard let client = try? session.client(), !session.walls.isEmpty else { return }
         let macID = session.macID.uuidString
-        let wantOriginals = Self.originalsEnabled
-        let batchKey = "\(macID)|\(session.wallsRev ?? "")|\(wantOriginals)|\(Self.cacheLimitBytes)"
+        let mode = Self.highResCacheMode
+        let targetKind = mode.imageKind
+        let batchKey = "\(macID)|\(session.wallsRev ?? "")|\(mode.rawValue)|\(Self.cacheLimitBytes)"
         // 同一批次且设置未变且已完整存完时直接跳过，避免每次切回前台触发全盘目录扫描
         if !force, !prefetching, !prefetchPaused, completedPrefetchKey == batchKey {
             prefetchDeferReason = nil
@@ -41,10 +42,10 @@ extension ImageStore {
         prefetchForced = force
         let names = session.walls.map(\.name)
         let heroName = session.heroName
-        // 进度按壁纸算：这一批多少张就是多少（缩略图、横幅很小，不算；大图和原图各自按该数量计数）
+        // 进度按这一批壁纸张数算，只计当前模式对应的高清档位（缩略图和横幅很小，不单独计进度）
+        prefetchKind = targetKind
         prefetchTotal = names.count
         prefetchDone = 0
-        prefetchOriginalDone = 0
         prefetching = true
         task = Task {
             // 先等还在跑的删缓存（含升级后清理根目录旧文件）做完，再量磁盘：
@@ -55,7 +56,9 @@ extension ImageStore {
                 return
             }
             let prep = await Task.detached(priority: .utility) {
-                (Self.totalDiskUsage(), Self.existingFileNames(for: macID))
+                // 在线开始预取前先清理与当前模式互斥的另一档旧缓存，释放缓存配额并避免双份并存
+                Self.removeFiles(macID, mode.exclusiveOtherKind)
+                return (Self.totalDiskUsage(), Self.existingFileNames(for: macID))
             }.value
             if Task.isCancelled {
                 if g == gen { prefetching = false }
@@ -71,32 +74,23 @@ extension ImageStore {
             if let hero = effectiveHero {
                 candidates.append(contentsOf: names.filter { $0 != hero }.map { ($0, .hero) })
             }
-            // 开启「保存原图」时直接跳过 2732 宽大图，避免电脑端重编与双份传输；
-            // 大图预览与离线查看在磁盘已有原图时直接按需下采样显示。
-            if wantOriginals {
-                candidates.append(contentsOf: names.map { ($0, .original) })
-            } else {
-                candidates.append(contentsOf: names.map { ($0, .image) })
-            }
+            // 高清缓存互斥二选一：只按当前模式缓存原图或 2732 宽预览图，绝不重复下载两份
+            candidates.append(contentsOf: names.map { ($0, targetKind) })
 
             // 先过滤已经在磁盘上的项，既省去无意义的并发任务，也避免已全部存完时误触发「已到上限」
             var queue: [(String, ImageKind)] = []
-            var doneImage = wantOriginals ? names.count : 0
-            var doneOriginal = 0
-            let origPrefix = ImageKind.original.cachePrefix + "-"
+            var doneHighRes = 0
             for (n, kind) in candidates {
                 let s = Self.safeName(n)
                 let fileName = "\(kind.cachePrefix)-\(s)"
-                if existing.contains(fileName) || (kind == .image && existing.contains(origPrefix + s)) {
-                    if kind == .image { doneImage += 1 }
-                    if kind == .original { doneOriginal += 1 }
+                if existing.contains(fileName) {
+                    if kind == targetKind { doneHighRes += 1 }
                     continue
                 }
                 queue.append((n, kind))
             }
             if g == gen {
-                prefetchDone = doneImage
-                prefetchOriginalDone = doneOriginal
+                prefetchDone = doneHighRes
             }
             guard !queue.isEmpty else {
                 if g == gen {
@@ -146,12 +140,10 @@ extension ImageStore {
                         // 单张下载/写盘失败：不计入已完成，也不把整批标成已完成，方便下次重连自动补齐
                         hadFailure = true
                     } else {
-                        // 进度按壁纸算：大图、原图各数各的，缩略图和横幅不算
-                        if g == gen {
-                            if res.kind == .image { prefetchDone += 1 }
-                            if res.kind == .original { prefetchOriginalDone += 1 }
+                        if g == gen, res.kind == targetKind {
+                            prefetchDone += 1
                         }
-                        used += res.bytes
+                        used = max(0, used + res.bytes)
                         if used >= Self.cacheLimitBytes, next < queue.count {
                             // 到了上限：手上这几张存完就停，后面的不存了
                             hitLimit = true
@@ -167,6 +159,21 @@ extension ImageStore {
                 prefetchForced = false
             }
         }
+    }
+
+    /// 切换高清缓存模式（原图 ↔ 预览图）：
+    /// - 在线时立即清理与新模式互斥的旧档缓存并启动新一轮补齐；
+    /// - 离线时保留旧档文件以免失去离线预览能力，等待重新连接电脑后再自动清理并替换。
+    func switchHighResMode(to mode: HighResCacheMode, for session: RemoteSession) {
+        completedPrefetchKey = nil
+        if session.offline {
+            cancelPrefetch()
+            prefetchKind = mode.imageKind
+            return
+        }
+        clear(macID: session.macID.uuidString, [mode.exclusiveOtherKind])
+        guard !session.walls.isEmpty else { return }
+        prefetch(session, force: true)
     }
 
     /// 中止当前预取任务并递增代数，防止旧任务在收尾瞬间把 `completedPrefetchKey` 写脏。
@@ -302,17 +309,11 @@ extension ImageStore {
             }
             defer { try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent()) }
             if Task.isCancelled { return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil) }
-            guard let f = diskFile(macID, name, .original) else {
+            guard let installed = installOriginal(from: tmp, macID: macID, name: name) else {
                 return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil)
             }
-            let fm = FileManager.default
-            try? fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: f.path) { try? fm.removeItem(at: f) }
-            guard (try? fm.moveItem(at: tmp, to: f)) != nil else {
-                return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil)
-            }
-            let bytes = Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            return FetchResult(kind: kind, bytes: bytes, succeeded: true, abortError: nil)
+            let delta = max(0, installed.bytes - installed.freedBytes)
+            return FetchResult(kind: kind, bytes: delta, succeeded: true, abortError: nil)
         }
         let data: Data
         do {
