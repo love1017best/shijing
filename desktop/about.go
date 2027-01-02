@@ -71,14 +71,22 @@ func (a *app) aboutPage(c *ui.Context) {
 // tildify 把家目录开头的路径写成 ~/…，和设置里的写法一致，也更短。
 func tildify(p string) string {
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	if err != nil {
+		return p
+	}
+	return tildifyWithHome(p, home)
+}
+
+// tildifyWithHome 复用已查到的家目录路径做 ~/… 缩写，避免在长列表循环中重复调用 os.UserHomeDir。
+func tildifyWithHome(p, home string) string {
+	if home == "" {
 		return p
 	}
 	if p == home {
 		return "~"
 	}
-	if rest, ok := strings.CutPrefix(p, home+string(filepath.Separator)); ok {
-		return "~/" + rest
+	if strings.HasPrefix(p, home) && len(p) > len(home) && p[len(home)] == filepath.Separator {
+		return "~/" + p[len(home)+1:]
 	}
 	return p
 }

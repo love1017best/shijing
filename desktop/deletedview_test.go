@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -78,5 +79,52 @@ func TestFormatDayDeleteCount(t *testing.T) {
 		if got := formatDayDeleteCount(tc.filter, tc.manual); got != tc.want {
 			t.Errorf("formatDayDeleteCount(%d, %d) = %q, want %q", tc.filter, tc.manual, got, tc.want)
 		}
+	}
+}
+
+func TestDeletedViewShowsAllRecordsWithout500Cap(t *testing.T) {
+	t.Parallel()
+	a := newHeadlessApp(t)
+	now := time.Now()
+	yesterday := now.AddDate(0, 0, -1)
+
+	const total = 620
+	recs := make([]core.DeleteRecord, 0, total)
+	for i := range total {
+		at := now
+		if i >= 400 {
+			at = yesterday
+		}
+		reason := "竖屏"
+		if i%10 == 0 {
+			reason = core.ReasonManual
+		}
+		recs = append(recs, core.DeleteRecord{
+			At:     at,
+			Path:   fmt.Sprintf("/Volumes/Media0/Lib/img_%04d.jpg", i),
+			Reason: reason,
+		})
+	}
+
+	vm := a.deletedViewRows(recs)
+	var headers, entries int
+	var dayCounts []string
+	for _, row := range vm.rows {
+		switch row.kind {
+		case delRowHeader:
+			headers++
+			dayCounts = append(dayCounts, row.countText)
+		case delRowEntry:
+			entries++
+		}
+	}
+	if headers != 2 {
+		t.Fatalf("应有 2 个日期分组头，实际 %d", headers)
+	}
+	if entries != total {
+		t.Fatalf("应完整显示全部 %d 条删除记录，实际 %d 条", total, entries)
+	}
+	if dayCounts[0] != "400 张（筛选 360、手动 40）" || dayCounts[1] != "220 张（筛选 198、手动 22）" {
+		t.Errorf("每日分类统计不符合预期: %v", dayCounts)
 	}
 }

@@ -12,9 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// deletedShown 是删除记录页最多列出多少条（更早的在日志文件里）。
-const deletedShown = 500
-
 // deletedPageState 集中管理「删除记录」页筛选/折叠/列表缓存与图库页「不再选」虚拟列表状态。
 type deletedPageState struct {
 	delFilter    bool
@@ -33,7 +30,6 @@ type deletedRowKind int
 const (
 	delRowHeader deletedRowKind = iota
 	delRowEntry
-	delRowFooter
 )
 
 type deletedListRow struct {
@@ -49,7 +45,6 @@ type deletedListRow struct {
 	hhmm       string
 	firstInGrp bool
 	lastInGrp  bool
-	footerText string
 }
 
 // formatDayDeleteCount 格式化「删除记录」单日标题中的分类数量明细：
@@ -109,15 +104,19 @@ func (a *app) deletedViewRows(recs []core.DeleteRecord) *deletedViewCache {
 			}
 		}
 	}
-	shown := shownRecs[:min(len(shownRecs), deletedShown)]
-	rows := make([]deletedListRow, 0, len(shown)+16)
-	for start := 0; start < len(shown); {
-		day := shown[start].At.Format("2006-01-02")
-		end := start
-		for end < len(shown) && shown[end].At.Format("2006-01-02") == day {
+	rows := make([]deletedListRow, 0, len(shownRecs)+16)
+	for start := 0; start < len(shownRecs); {
+		y, m, d := shownRecs[start].At.Date()
+		end := start + 1
+		for end < len(shownRecs) {
+			ey, em, ed := shownRecs[end].At.Date()
+			if ey != y || em != m || ed != d {
+				break
+			}
 			end++
 		}
-		grp := shown[start:end]
+		day := fmt.Sprintf("%04d-%02d-%02d", y, m, d)
+		grp := shownRecs[start:end]
 		grpFilter, grpManual := core.CountDeletions(grp)
 		closed := a.delClosed[day]
 		rows = append(rows, deletedListRow{
@@ -135,7 +134,7 @@ func (a *app) deletedViewRows(recs []core.DeleteRecord) *deletedViewCache {
 					rec:        r,
 					base:       filepath.Base(r.Path),
 					dir:        dir,
-					dirDisplay: tildify(dir),
+					dirDisplay: tildifyWithHome(dir, home),
 					hhmm:       r.At.Format("15:04"),
 					firstInGrp: i == 0,
 					lastInGrp:  i == len(grp)-1,
@@ -143,12 +142,6 @@ func (a *app) deletedViewRows(recs []core.DeleteRecord) *deletedViewCache {
 			}
 		}
 		start = end
-	}
-	if rest := len(shownRecs) - len(shown); rest > 0 {
-		rows = append(rows, deletedListRow{
-			kind:       delRowFooter,
-			footerText: fmt.Sprintf("还有 %d 条更早的记录，在日志文件里", rest),
-		})
 	}
 	*c = deletedViewCache{
 		valid:      true,
@@ -248,8 +241,6 @@ func (a *app) deletedPage(c *ui.Context) {
 		case delRowEntry:
 			c.Key(i)
 			a.deletedListItem(c, it)
-		case delRowFooter:
-			muted(c, it.footerText).Padding(12, 4, 4, 4)
 		}
 	}).Height(listH)
 }
