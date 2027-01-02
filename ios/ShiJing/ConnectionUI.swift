@@ -112,7 +112,7 @@ struct ConnectionFallback: View {
             } description: {
                 Text(msg)
             } actions: {
-                Button("重试") { session.start() }.buttonStyle(.bordered)
+                Button("重试") { session.start(force: true) }.buttonStyle(.bordered)
             }
         case .connecting, .live:
             // .live 但还没收到第一份状态：照样是「正在连接」

@@ -100,6 +100,83 @@ private final class TLSPinSessionPool: @unchecked Sendable {
         entries[fingerprint] = e
         return e
     }
+
+    /// 失效并移除连接池中的 URLSession，彻底丢弃后台挂起或网络抖动后残留的半开 HTTP/2 连接。
+    func reset(fingerprint: String? = nil) {
+        let stale: [Entry]
+        lock.lock()
+        if let fp = fingerprint {
+            stale = entries.removeValue(forKey: fp).map { [$0] } ?? []
+        } else {
+            stale = Array(entries.values)
+            entries.removeAll()
+        }
+        lock.unlock()
+        for e in stale {
+            e.control.invalidateAndCancel()
+            e.media.invalidateAndCancel()
+        }
+    }
+}
+
+/// 明文 HTTP/1.1 的可重置 URLSession 连接池（control / image / prefetch 三条隔离防队头阻塞）。
+private final class PlainSessionPool: @unchecked Sendable {
+    struct Entry {
+        let control: URLSession
+        let image: URLSession
+        let prefetch: URLSession
+    }
+
+    static let shared = PlainSessionPool()
+    private let lock = NSLock()
+    private var current: Entry?
+
+    func entry(makeConfig: (Int) -> URLSessionConfiguration) -> Entry {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = current {
+            return existing
+        }
+        let e = Entry(
+            control: URLSession(configuration: makeConfig(6)),
+            image: URLSession(configuration: makeConfig(6)),
+            prefetch: URLSession(configuration: makeConfig(3))
+        )
+        current = e
+        return e
+    }
+
+    func reset() {
+        lock.lock()
+        let stale = current
+        current = nil
+        lock.unlock()
+        stale?.control.invalidateAndCancel()
+        stale?.image.invalidateAndCancel()
+        stale?.prefetch.invalidateAndCancel()
+    }
+}
+
+/// SSE 建连首帧超时门闩：保证首帧到达与建连超时两个分支互斥，只生效一次。
+private final class SSEConnectGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var settled = false
+
+    func markReceived() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !settled else { return false }
+        settled = true
+        return true
+    }
+
+    func markTimedOut() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !settled else { return false }
+        settled = true
+        return true
+    }
 }
 
 /// 桌面端局域网接口（desktop/remote.go）的客户端。
@@ -131,23 +208,36 @@ struct APIClient: Sendable {
     }
 
     /// 明文 HTTP/1.1 保持三条独立连接池防队头阻塞；HTTPS + HTTP/2 下 image / prefetch 复用同一条 media 会话。
-    private static let plainControlSession = URLSession(configuration: makeConfiguration(maxConnections: 6))
-    private static let plainImageSession = URLSession(configuration: makeConfiguration(maxConnections: 6))
-    private static let plainPrefetchSession = URLSession(configuration: makeConfiguration(maxConnections: 3))
-
     private var controlSession: URLSession {
-        guard let fp = tlsFingerprint else { return Self.plainControlSession }
+        guard let fp = tlsFingerprint else {
+            return PlainSessionPool.shared.entry(makeConfig: Self.makeConfiguration).control
+        }
         return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).control
     }
 
     private var imageSession: URLSession {
-        guard let fp = tlsFingerprint else { return Self.plainImageSession }
+        guard let fp = tlsFingerprint else {
+            return PlainSessionPool.shared.entry(makeConfig: Self.makeConfiguration).image
+        }
         return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).media
     }
 
     private var prefetchSession: URLSession {
-        guard let fp = tlsFingerprint else { return Self.plainPrefetchSession }
+        guard let fp = tlsFingerprint else {
+            return PlainSessionPool.shared.entry(makeConfig: Self.makeConfiguration).prefetch
+        }
         return TLSPinSessionPool.shared.entry(for: fp, makeConfig: Self.makeConfiguration).media
+    }
+
+    /// 失效并丢弃已有 URLSession 连接池，确保下一次请求建立全新的 TCP / TLS / HTTP2 连接。
+    /// `tlsFingerprint` 为 nil 时清空全部 TLS 与明文连接池；否则仅清理对应指纹（或未启用 TLS 时的明文连接池）。
+    static func resetConnections(tlsFingerprint: String? = nil) {
+        if let fp = normalizeTLSFingerprint(tlsFingerprint) {
+            TLSPinSessionPool.shared.reset(fingerprint: fp)
+        } else {
+            TLSPinSessionPool.shared.reset(fingerprint: nil)
+            PlainSessionPool.shared.reset()
+        }
     }
 
     private var pinDelegate: TLSPinDelegate? {
@@ -442,12 +532,23 @@ struct APIClient: Sendable {
     }
 
     /// 状态事件流（SSE）：连上先收到一次当前状态，之后状态变了就收到一次。
-    func events() -> AsyncThrowingStream<RemoteState, Error> {
+    /// `connectTimeout` 限制建连到收到首帧状态的时间（默认 10 秒），避免半开连接干等 60 秒流读超时；
+    /// 收到首帧后即取消首帧定时器，后续由 60 秒空闲超时匹配服务端 25 秒保活。
+    func events(connectTimeout: TimeInterval = 10) -> AsyncThrowingStream<RemoteState, Error> {
         let req = request("GET", "api/events", timeout: 60)
         let session = controlSession
         let client = self
         return AsyncThrowingStream { continuation in
+            let gate = SSEConnectGate()
             let task = Task {
+                let connectTimer: Task<Void, Never>? = connectTimeout > 0 ? Task {
+                    try? await Task.sleep(for: .seconds(connectTimeout))
+                    guard !Task.isCancelled else { return }
+                    if gate.markTimedOut() {
+                        continuation.finish(throwing: URLError(.timedOut))
+                    }
+                } : nil
+                defer { connectTimer?.cancel() }
                 do {
                     let bytes: URLSession.AsyncBytes
                     let resp: URLResponse
@@ -474,6 +575,9 @@ struct APIClient: Sendable {
                         let json = Data(line.dropFirst(6).utf8)
                         do {
                             let s = try decoder.decode(RemoteState.self, from: json)
+                            if gate.markReceived() {
+                                connectTimer?.cancel()
+                            }
                             continuation.yield(s)
                         } catch {
                             Self.logger.error("SSE 状态帧解码失败: \(String(describing: error), privacy: .public)")

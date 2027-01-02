@@ -394,6 +394,7 @@ struct DashboardView: View {
                     NoticeRow(icon: "wifi.exclamationmark", title: "连接已断开，正在重新连接",
                               details: queuedNote.isEmpty ? [msg] : [msg, queuedNote])
                 }
+                Button("立即重试") { session.start(force: true) }
             }
         }
     }

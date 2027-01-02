@@ -504,6 +504,67 @@ private func testHighResCacheMode() throws {
     try expect(HighResCacheMode.diskLookupOrder(for: .hero, offline: true) == [.hero, .original], "离线横幅应回退原图")
 }
 
+private func testForegroundRecoveryLogic() throws {
+    // 1. 只要进过后台，即使 paused == false 且 connection 仍停留在 .live，回前台也必须重建连接
+    try expect(
+        ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: true,
+            inactiveDuration: 0.5,
+            sessionPaused: false,
+            isLive: true
+        ),
+        "进过后台后回前台必须重建连接"
+    )
+    // 2. 短暂下拉控制中心/通知中心（未进后台、停留 < 5 秒、未暂停且仍在线）保持原流不断开
+    try expect(
+        !ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: 2.0,
+            sessionPaused: false,
+            isLive: true
+        ),
+        "短时 .inactive 返回且流健康时不应打断 SSE"
+    )
+    try expect(
+        !ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: nil,
+            sessionPaused: false,
+            isLive: true
+        ),
+        "无后台/无超时且流健康时不应打断 SSE"
+    )
+    // 3. 在 .inactive 停留达到或超过阈值（锁屏 / 切换器停留较久），回前台应重建连接
+    try expect(
+        ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: ForegroundRecoveryLogic.inactiveReconnectThreshold,
+            sessionPaused: false,
+            isLive: true
+        ),
+        ".inactive 停留达到阈值应重建连接"
+    )
+    // 4. 已暂停或当前非在线态必须重连
+    try expect(
+        ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: 0.1,
+            sessionPaused: true,
+            isLive: true
+        ),
+        "已暂停的会话回前台必须重连"
+    )
+    try expect(
+        ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: 0.1,
+            sessionPaused: false,
+            isLive: false
+        ),
+        "非在线态回前台必须重连"
+    )
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -521,6 +582,7 @@ struct IOSLogicTestMain {
             try testImageDecodeCapLogic()
             try testWallGridLayoutLogic()
             try testHighResCacheMode()
+            try testForegroundRecoveryLogic()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

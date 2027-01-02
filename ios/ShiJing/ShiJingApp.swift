@@ -78,6 +78,10 @@ struct RootView: View {
     @State private var session: RemoteSession?
     @State private var pendingWall: String?
     @State private var tab = RootTab.overview
+    /// 显式记录是否进过后台及进入 `.inactive` 的时刻：iOS 回前台轨迹为 `.background -> .inactive -> .active`，
+    /// 进入 `.active` 时 `oldPhase` 恒为 `.inactive`，不能靠 `oldPhase == .background` 判定是否需要重连。
+    @State private var didEnterBackground = false
+    @State private var inactiveSince: Date?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -127,20 +131,34 @@ struct RootView: View {
             #endif
             switch phase {
             case .active:
+                let wasBackground = didEnterBackground
+                let inactiveDuration = inactiveSince.map { Date().timeIntervalSince($0) }
+                didEnterBackground = false
+                inactiveSince = nil
                 discovery.setPaused(false)
                 session?.endBackground(disconnect: false)
-                // 控制中心 / 通知中心 / 分享面板等短暂 .inactive 返回时若 SSE 仍健康，不再读钥匙串或断流重连
-                let needsReconnect = oldPhase == .background
-                    || session?.paused == true
-                    || session?.connection != .live
+                // 控制中心 / 通知中心 / 分享面板等短暂 .inactive 返回时若 SSE 仍健康，不再读钥匙串或断流重连；
+                // 只要进过后台或停留在 .inactive 超过阈值，立即强制重建连接池与网络监听。
+                let needsReconnect = ForegroundRecoveryLogic.shouldReconnect(
+                    didEnterBackground: wasBackground,
+                    inactiveDuration: inactiveDuration,
+                    sessionPaused: session?.paused == true,
+                    isLive: session?.connection == .live
+                )
                 if needsReconnect {
                     store.syncFromCurrentMac()
                     if let cur = store.selected {
-                        session?.syncMac(cur)
+                        session?.syncMac(cur, reconnect: false)
                     }
-                    session?.start()
+                    session?.start(force: true)
+                }
+            case .inactive:
+                if oldPhase == .active {
+                    inactiveSince = Date()
                 }
             case .background:
+                didEnterBackground = true
+                inactiveSince = nil
                 discovery.setPaused(true)
                 session?.enterBackground()
                 ImageStore.shared.cancelPrefetch()

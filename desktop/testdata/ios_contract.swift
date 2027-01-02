@@ -339,6 +339,18 @@ private func runLiveMode() async throws {
     }
     defer { timeoutTask.cancel() }
     try await sseTask.value
+
+    // 14. 重置 URLSession 连接池后立即重新建连（模拟 iOS 后台恢复清空僵尸 HTTP/2 连接池）
+    APIClient.resetConnections(tlsFingerprint: client.tlsFingerprint)
+    let afterResetState = try await client.state(timeout: 5)
+    try check(afterResetState.settings?.sampleCount == 77, "resetConnections 后读取 state 异常")
+    var sawFrameAfterReset = false
+    for try await frame in client.events(connectTimeout: 5) {
+        try check(frame.settings?.sampleCount == 77, "resetConnections 后 SSE 首帧状态异常")
+        sawFrameAfterReset = true
+        break
+    }
+    try check(sawFrameAfterReset, "resetConnections 后未收到 SSE 首帧")
 }
 
 @main

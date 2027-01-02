@@ -50,6 +50,7 @@
 - **连接与安全**：
   - 拿到桌面 TLS 指纹后强制 HTTPS + HTTP/2 并校验叶证书指纹（`TLSPinSessionPool`），不匹配报 `APIError.tlsFingerprintMismatch` 且不降级明文；旧配对设备首次连上自动回填指纹。
   - 视图层发请求统一经 `session.request { ... }`，网络层失败立即 `noteNetworkFailure` 转 `.offline`，401 一律转 `.unpaired`；结合 `NWPathMonitor` 与 `OfflineMode`（手动/蜂窝离线）实时切换状态，断连时经 `MacRelocator` 按 `sid` 自动重定位新局域网地址。
+  - 后台恢复通过 `ForegroundRecoveryLogic` 显式跟踪是否进过 `.background` 及 `.inactive` 停留时长（不依赖 `oldPhase == .background`），回前台或手动「立即重试」时调用 `start(force: true)` 重置 `URLSession` 连接池、重建 `NWPathMonitor` 并清空重定位冷却；`APIClient.events` 对首帧建连单独限 10 秒超时，网络层失败同样清理连接池，避免后台挂起后残留的半开 HTTP/2 连接阻塞重连。
 - **离线缓存（按 Mac 分目录、单队列单上限、高清互斥二选一）**：
   - 目录：`Application Support/拾景/images/<macID>/<prefix>-<safeName>`（排除出备份）；换批时 `keepOnly` 清理旧批次，不跨批次建子目录。
   - 高清缓存模式（`HighResCacheMode`，复用 UserDefaults 键 `cacheOriginals`）：「原图（`.original`）」与「预览图（`.image`，2732w）」**互斥二选一，绝不重复落盘**。

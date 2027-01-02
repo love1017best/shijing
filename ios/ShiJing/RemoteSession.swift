@@ -209,13 +209,13 @@ final class RemoteSession {
         }
     }
 
-    /// 开始（或重新开始）保持连接。App 回到前台时调用。
-    func start() {
+    /// 开始（或重新开始）保持连接。App 回到前台、手动重试时传 `force: true` 重建连接池并立即重连。
+    func start(force: Bool = false) {
         var isDemo = false
         #if DEBUG
         if Self.demoMode != nil { isDemo = true }
         #endif
-        conn.start(demoMode: isDemo)
+        conn.start(demoMode: isDemo, force: force)
     }
 
     /// App 进入后台时断开，回前台再连。
@@ -234,13 +234,16 @@ final class RemoteSession {
     }
 
     /// 外部（小组件回写或用户手动修改地址）更新了这台 Mac 的地址/名称/证书指纹时同步到当前会话。
-    func syncMac(_ updated: SavedMac) {
-        guard updated.id == macID else { return }
+    /// `reconnect` 为 false 时只更新本地字段，由调用方紧接着统一发起重连，避免同一帧重复建连。
+    @discardableResult
+    func syncMac(_ updated: SavedMac, reconnect: Bool = true) -> Bool {
+        guard updated.id == macID else { return false }
         let endpointChanged = updated.address != mac.address || updated.tlsFingerprint != mac.tlsFingerprint
         mac = updated
-        if endpointChanged {
+        if reconnect, endpointChanged {
             conn.syncAddressChanged()
         }
+        return endpointChanged
     }
 
     /// 发请求时发现连不上电脑了（不是电脑返回的错误）：立刻当成断开并重连。

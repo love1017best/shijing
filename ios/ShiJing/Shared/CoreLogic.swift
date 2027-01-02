@@ -230,6 +230,29 @@ enum ReconnectBackoff {
     }
 }
 
+/// App 回到前台时判断是否需要重建连接（重置 URLSession 连接池与刷新网络状态）：
+/// iOS 后台恢复的 scenePhase 轨迹恒为 `.background -> .inactive -> .active`，进入 `.active` 时 `oldPhase` 总是 `.inactive`，
+/// 不能靠 `oldPhase == .background` 判断，而应显式记录是否进过后台及 `.inactive` 停留时长。
+enum ForegroundRecoveryLogic {
+    /// 停留在 `.inactive`（如锁屏或多任务切换器停留较久）达到该秒数后，回前台也视为需要重建连接。
+    static let inactiveReconnectThreshold: TimeInterval = 5
+
+    static func shouldReconnect(
+        didEnterBackground: Bool,
+        inactiveDuration: TimeInterval?,
+        sessionPaused: Bool,
+        isLive: Bool
+    ) -> Bool {
+        if didEnterBackground || sessionPaused || !isLive {
+            return true
+        }
+        if let inactiveDuration, inactiveDuration >= inactiveReconnectThreshold {
+            return true
+        }
+        return false
+    }
+}
+
 /// 离线同步相对时间（「刚刚 / N 分钟前 / N 小时前 / N 天前」）的动态刷新调度计算，
 /// 与 `DashboardView.ago(_:now:)` 分段阈值严格对齐，只在文案真正变化的时刻触发一次视图刷新。
 enum RelativeTimeScheduleLogic {

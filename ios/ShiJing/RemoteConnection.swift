@@ -23,14 +23,16 @@ final class RemoteConnection {
     private var task: Task<Void, Never>?
     /// 用户切到后台时 pause，回前台再 start：这期间网络变了也别自己重连
     private(set) var paused = false
-    /// 手机自己的网络断了（飞行模式、关了 Wi‑Fi）：不用等事件流报错，立刻显示离线
-    private let pathMonitor = NWPathMonitor()
+    /// 手机自己的网络断了（飞行模式、关了 Wi‑Fi）：不用等事件流报错，立刻显示离线。
+    /// 进后台暂停时释放、回前台或强制重试时重建，避免长驻实例在系统挂起恢复后停留在休眠时的蜂窝/断网快照。
+    private var pathMonitor: NWPathMonitor?
+    private var pathMonitorGen = 0
     private var networkDown = false
     /// 手机现在只有蜂窝网络（没有 Wi‑Fi、有线）
     private(set) var cellularOnly = false
     /// 当前网络开启了系统低数据模式
     private(set) var constrainedNetwork = false
-    /// 是否已经收到过一次 pathMonitor 回调（冷启动时等首帧，避免抢先发起蜂窝连接）
+    /// 是否已经收到过一次 pathMonitor 回调（冷启动或重启监听时等首帧，避免抢先发起蜂窝连接）
     private var pathReady = false
     /// start() 调用时 pathMonitor 首帧尚未到达，首帧到位后再按真实网络状态决定是否连接
     private var pendingStart = false
@@ -51,16 +53,7 @@ final class RemoteConnection {
     init(demoMode: Bool = false, hooks: Hooks) {
         self.hooks = hooks
         if demoMode { return }
-        // 系统网络状态变了立刻反映到连接状态：飞行模式、关掉 Wi‑Fi 时事件流可能要等很久才报错
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            let ok = path.status == .satisfied
-            let cellular = OfflinePrefs.cellularOnly(path)
-            let constrained = path.isConstrained
-            Task { @MainActor [weak self] in
-                self?.networkChanged(ok, cellular: cellular, constrained: constrained)
-            }
-        }
-        pathMonitor.start(queue: .global(qos: .utility))
+        restartPathMonitor()
         offlineObserver = NotificationCenter.default.addObserver(
             forName: OfflineMode.changed,
             object: nil,
@@ -71,10 +64,40 @@ final class RemoteConnection {
     }
 
     deinit {
-        pathMonitor.cancel()
+        pathMonitor?.cancel()
         if let offlineObserver {
             NotificationCenter.default.removeObserver(offlineObserver)
         }
+    }
+
+    /// 启动或重建 `NWPathMonitor`：丢弃旧实例和过时的断网/蜂窝缓存，由新实例立即汇报当前真实网络路径。
+    private func restartPathMonitor() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        pathMonitorGen &+= 1
+        let gen = pathMonitorGen
+        pathReady = false
+        networkDown = false
+        cellularOnly = false
+        let monitor = NWPathMonitor()
+        // 系统网络状态变了立刻反映到连接状态：飞行模式、关掉 Wi‑Fi 时事件流可能要等很久才报错
+        monitor.pathUpdateHandler = { [weak self] path in
+            let ok = path.status == .satisfied
+            let cellular = OfflinePrefs.cellularOnly(path)
+            let constrained = path.isConstrained
+            Task { @MainActor [weak self] in
+                guard let self, self.pathMonitorGen == gen else { return }
+                self.networkChanged(ok, cellular: cellular, constrained: constrained)
+            }
+        }
+        monitor.start(queue: .global(qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func stopPathMonitor() {
+        pathMonitorGen &+= 1
+        pathMonitor?.cancel()
+        pathMonitor = nil
     }
 
     /// 现在为什么不连接电脑：手动打开了离线模式，或者只有蜂窝网络且打开了「使用蜂窝网络时离线」。
@@ -153,18 +176,33 @@ final class RemoteConnection {
         }
     }
 
-    /// 开始（或重新开始）保持连接。App 回到前台时调用；若 SSE 已经在线且未暂停，默认保持现流不断开（`force: true` 才强行重连）。
+    /// 开始（或重新开始）保持连接。App 回到前台或手动重试时传 `force: true`：
+    /// 重置 URLSession 连接池与 Bonjour 冷却、重建 `NWPathMonitor`，彻底清掉后台挂起遗留的半开连接和陈旧网络状态。
     func start(demoMode: Bool = false, force: Bool = false) {
         if !force, !paused, hold == nil, task != nil, hooks.currentConnection() == .live {
             return
         }
+        let wasPaused = paused
         paused = false
+        if force {
+            lastRelocateAt = .distantPast
+        }
+        if force || wasPaused {
+            task?.cancel()
+            task = nil
+            APIClient.resetConnections()
+        }
+        if !demoMode, force || pathMonitor == nil {
+            restartPathMonitor()
+        }
         if hold != nil { applyHold(); return }
-        // 开了「使用蜂窝网络时离线」且 pathMonitor 尚未给出首帧：短暂等待首帧，避免冷启动先发起一次蜂窝连接
+        // 开了「使用蜂窝网络时离线」且 pathMonitor 尚未给出首帧：短暂等待首帧，避免冷启动或重启监听后抢先发起蜂窝连接
         if !pathReady, OfflineMode.shared.prefs.onCellular {
             if demoMode { return }
             pendingStart = true
-            if hooks.currentConnection() == .live { hooks.onConnectionChange(.connecting) }
+            if !isUnpaired, force || hooks.currentConnection() == .live {
+                hooks.onConnectionChange(.connecting)
+            }
             pathWaitTask?.cancel()
             pathWaitTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
@@ -179,11 +217,10 @@ final class RemoteConnection {
         pathWaitTask?.cancel()
         pathWaitTask = nil
         held = false
-        if force {
-            lastRelocateAt = .distantPast
-        }
         // 回到前台、点了「重试」：事件流连上、收到第一份状态之前都按「正在连接」算。
-        if hooks.currentConnection() == .live { hooks.onConnectionChange(.connecting) }
+        if !isUnpaired, force || hooks.currentConnection() == .live {
+            hooks.onConnectionChange(.connecting)
+        }
         task?.cancel()
         task = Task { await loop() }
     }
@@ -196,6 +233,7 @@ final class RemoteConnection {
         pathWaitTask = nil
         task?.cancel()
         task = nil
+        stopPathMonitor()
     }
 
     /// 停止事件流（如 401 取消配对时调用）。
@@ -238,12 +276,13 @@ final class RemoteConnection {
         }
     }
 
-    /// 发请求时发现连不上电脑了（不是电脑返回的错误）：立刻当成断开并重连。
+    /// 发请求时发现连不上电脑了（不是电脑返回的错误）：立刻当成断开、重置连接池并重连。
     func noteNetworkFailure(_ error: Error) {
         guard hooks.currentConnection() == .live, !paused, !isUnpaired else { return }
         guard Self.isNetworkFailure(error) else { return }
         hooks.onConnectionChange(.offline(Self.describe(error)))
         task?.cancel()
+        APIClient.resetConnections(tlsFingerprint: hooks.currentMac().tlsFingerprint)
         task = Task { await loop() }
     }
 
@@ -292,7 +331,7 @@ final class RemoteConnection {
                     self.attemptRelocated = true
                     if await self.tryRelocate(failures: currentFailures) {
                         if !self.paused, !self.isUnpaired, self.hold == nil {
-                            self.start()
+                            self.start(force: true)
                         }
                     }
                 }
@@ -332,6 +371,9 @@ final class RemoteConnection {
                 if Task.isCancelled { return }
                 failures += 1
                 hooks.onConnectionChange(.offline(Self.describe(error)))
+                if MacRelocator.isNetworkFailure(error) {
+                    APIClient.resetConnections(tlsFingerprint: hooks.currentMac().tlsFingerprint)
+                }
                 // 连不上且在局域网内时，按 serverID / serviceName 通过 Bonjour 查找新地址；
                 // 本轮 fastProbe 已经扫过就不再二次扫描，冷却随连续失败次数递增。
                 if !attemptRelocated, MacRelocator.isNetworkFailure(error), await tryRelocate(failures: failures) {

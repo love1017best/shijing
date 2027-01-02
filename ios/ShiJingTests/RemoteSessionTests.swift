@@ -386,4 +386,37 @@ final class RemoteSessionTests: XCTestCase {
         session.cancelAllQueued()
         XCTAssertTrue(session.queued.isEmpty, "解除阻塞后 cancelAllQueued 应恢复生效")
     }
+
+    func testForegroundRecoveryLogicAndSyncMac() {
+        XCTAssertTrue(ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: true,
+            inactiveDuration: 0.2,
+            sessionPaused: false,
+            isLive: true
+        ))
+        XCTAssertFalse(ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: 1.5,
+            sessionPaused: false,
+            isLive: true
+        ))
+        XCTAssertTrue(ForegroundRecoveryLogic.shouldReconnect(
+            didEnterBackground: false,
+            inactiveDuration: 6.0,
+            sessionPaused: false,
+            isLive: true
+        ))
+
+        // 重置连接池（全量与按指纹）应幂等且不崩溃
+        APIClient.resetConnections()
+        APIClient.resetConnections(tlsFingerprint: String(repeating: "a", count: 64))
+
+        // syncMac(reconnect: false) 仅更新本地端点信息并返回是否变化，不触发额外连接动作
+        let session = makeSession()
+        var updated = session.mac
+        updated.host = "192.168.1.99"
+        XCTAssertTrue(session.syncMac(updated, reconnect: false))
+        XCTAssertEqual(session.mac.host, "192.168.1.99")
+        XCTAssertFalse(session.syncMac(updated, reconnect: false))
+    }
 }
