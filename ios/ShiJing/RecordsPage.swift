@@ -156,7 +156,7 @@ extension View {
 
 // MARK: - 运行日志
 
-/// 电脑上的运行日志（最近 400 行），运行中每 2 秒刷新、自动滚到底。
+/// 电脑上的完整运行日志，运行中每 2 秒刷新、自动滚到底；支持「只看问题」筛选与一键复制原文。
 /// 连不上电脑时显示手机上存的那份（连上时、换完一批后自动更新）。
 struct LogView: View {
     let session: RemoteSession
@@ -164,6 +164,11 @@ struct LogView: View {
     @State private var error: String?
     /// 显示的是存下来的副本时，那份是什么时候同步的
     @State private var syncedAt: Date?
+    @State private var problemsOnly = false
+    @State private var rows: [LogFilterLogic.IndexedLine] = []
+    @State private var problemCount = 0
+    @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
     @Environment(\.isTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
 
@@ -179,23 +184,28 @@ struct LogView: View {
                 } else {
                     VStack(spacing: 0) {
                         RecordsCacheHeader(session: session, at: syncedAt)
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 3) {
-                                    ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                                        Text(line)
-                                            .font(.footnote.monospaced())
-                                            .foregroundStyle(Self.color(line))
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .id(i)
+                        toolbar(lines: lines)
+                        if problemsOnly && problemCount == 0 {
+                            ContentUnavailableView("没有警告、错误或删除", systemImage: "checkmark.circle")
+                        } else {
+                            ScrollViewReader { proxy in
+                                ScrollView {
+                                    LazyVStack(alignment: .leading, spacing: 3) {
+                                        ForEach(rows) { row in
+                                            Text(row.text)
+                                                .font(.footnote.monospaced())
+                                                .foregroundStyle(Self.color(row))
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .id(row.id)
+                                        }
                                     }
+                                    .textSelection(.enabled)
+                                    .padding()
                                 }
-                                .textSelection(.enabled)
-                                .padding()
-                            }
-                            .onAppear { proxy.scrollTo(lines.count - 1, anchor: .bottom) }
-                            .onChange(of: lines.count) { _, n in
-                                withAnimation { proxy.scrollTo(n - 1, anchor: .bottom) }
+                                .onAppear { scrollToBottom(proxy) }
+                                .onChange(of: rows.last?.id) { _, _ in
+                                    withAnimation { scrollToBottom(proxy) }
+                                }
                             }
                         }
                     }
@@ -214,7 +224,78 @@ struct LogView: View {
                 try? await Task.sleep(for: .seconds(2))
             } while !Task.isCancelled
         }
+        .onChange(of: problemsOnly) { _, _ in rebuildRows() }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
         .refreshable { await load() }
+    }
+
+    private func toolbar(lines: [String]) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                filterChip(title: "全部", active: !problemsOnly) {
+                    problemsOnly = false
+                }
+                filterChip(title: "只看问题 \(problemCount)", active: problemsOnly) {
+                    problemsOnly = true
+                }
+                Spacer(minLength: 8)
+                Button {
+                    UIPasteboard.general.string = lines.joined(separator: "\n")
+                    copied = true
+                    copyResetTask?.cancel()
+                    copyResetTask = Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("复制全部日志原文")
+            }
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            Divider()
+        }
+    }
+
+    private func filterChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(active ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? [.isSelected] : [])
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        if let lastID = rows.last?.id {
+            proxy.scrollTo(lastID, anchor: .bottom)
+        }
+    }
+
+    private func rebuildRows() {
+        guard let lines else {
+            rows = []
+            problemCount = 0
+            return
+        }
+        let built = LogFilterLogic.buildRows(from: lines, problemsOnly: problemsOnly)
+        rows = built.rows
+        problemCount = built.problemCount
     }
 
     private func load() async {
@@ -225,12 +306,18 @@ struct LogView: View {
         lines = r.value
         syncedAt = r.syncedAt
         error = r.error
+        rebuildRows()
     }
 
-    static func color(_ line: String) -> Color {
-        if line.contains("❌") || line.contains("失败") { return .red }
-        if line.contains("🔥") || line.contains("🗑") { return .orange }
-        return .primary
+    static func color(_ row: LogFilterLogic.IndexedLine) -> Color {
+        switch row.kind {
+        case .error: .red
+        case .delete: LogFilterLogic.isDeletedLine(row.text) ? .red : .orange
+        case .warn: .orange
+        case .runHeader: .accentColor
+        case .stop: .secondary
+        case .skip, .normal: .primary
+        }
     }
 }
 
@@ -446,6 +533,7 @@ struct DeletionsView: View {
             let day = cal.startOfDay(for: d.date)
             if raw.last?.day == day { raw[raw.count - 1].items.append(d) } else { raw.append((day, [d])) }
         }
+        let now = Date()
         dayGroups = raw.map { g in
             var filterCount = 0
             var manualCount = 0
@@ -454,7 +542,7 @@ struct DeletionsView: View {
             }
             return DayGroup(
                 day: g.day,
-                dayText: g.day.formatted(.dateTime.year().month().day().weekday()),
+                dayText: DeletionDaySummaryLogic.dayHeading(for: g.day, now: now, calendar: cal),
                 countText: DeletionDaySummaryLogic.countText(filter: filterCount, manual: manualCount),
                 items: g.items
             )

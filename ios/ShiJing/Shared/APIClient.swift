@@ -402,7 +402,7 @@ struct APIClient: Sendable {
 
     private struct LogR: Decodable { var lines: [String] }
 
-    /// 电脑上的运行日志（最近 400 行）。
+    /// 电脑上的运行日志（完整内存缓冲）。
     func log() async throws -> [String] {
         try await send(request("GET", "api/log"), as: LogR.self).lines
     }

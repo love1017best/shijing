@@ -133,11 +133,44 @@ func TestPendingBarCancel(t *testing.T) {
 	}
 	click(t, tt, "全部取消")
 	tt.Frame()
+	if len(f.pending) != 1 || !tt.HasText("确认全部取消") {
+		t.Fatalf("点击全部取消应弹出二次确认且暂不清空: pending=%+v texts=%v", f.pending, tt.Texts())
+	}
+	click(t, tt, "返回")
+	tt.Frame()
+	if len(f.pending) != 1 || tt.HasText("确认全部取消") {
+		t.Fatalf("点击返回应收起确认条并保留队列: pending=%+v texts=%v", f.pending, tt.Texts())
+	}
+	click(t, tt, "全部取消")
+	tt.Frame()
+	click(t, tt, "确认全部取消")
+	tt.Frame()
 	if len(f.pending) != 0 {
-		t.Errorf("应当全部取消: %+v", f.pending)
+		t.Errorf("确认全部取消后应清空队列: %+v", f.pending)
 	}
 	if got := core.LoadPending(f.paths.Pending); len(got) != 0 {
 		t.Errorf("磁盘上的队列也要清掉: %+v", got)
+	}
+}
+
+// 超过 8 条待删原图时，弹层可滚动展示全部条目，不再截断前 8 条。
+func TestPendingModalShowsAllItemsWithout8Cap(t *testing.T) {
+	f, tt := newFakeApp(t)
+	f.pending = make([]core.PendingDelete, 0, 12)
+	for i := range 12 {
+		f.pending = append(f.pending, core.PendingDelete{
+			Path: filepath.Join("/Volumes/Media0/a", string(rune('a'+i))+".jpg"),
+			Wall: string(rune('a'+i)) + ".jpg",
+		})
+	}
+	tt.Frame()
+	click(t, tt, "查看")
+	tt.Frame()
+	if !tt.HasText("待删除的原图（12 项）") {
+		t.Fatalf("弹层标题应显示完整数量 12 项: %v", tt.Texts())
+	}
+	if tt.HasText("取消上方条目后会继续显示") {
+		t.Fatalf("不应再出现 8 条截断提示: %v", tt.Texts())
 	}
 }
 

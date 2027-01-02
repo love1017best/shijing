@@ -8,11 +8,16 @@ struct SettingsPage: View {
     /// 每次张数的草稿：步进器连点时先改这里，停手 0.8 秒再发给电脑
     @State private var draftCount: Int?
     @State private var countTask: Task<Void, Never>?
-    /// 自定义分辨率的草稿：同上，攒一会儿再发；customResolution 记住用户从预设切到「自定义」但还没点步进器的状态
+    /// 自定义分辨率的草稿：同上，攒一会儿再发；customResolution 记住用户从预设切到「自定义」但还没改数值的状态
     @State private var draftW: Int?
     @State private var draftH: Int?
+    @State private var widthText = ""
+    @State private var heightText = ""
+    @FocusState private var focusedResField: ResolutionField?
     @State private var resTask: Task<Void, Never>?
     @State private var customResolution = false
+
+    private enum ResolutionField: Hashable { case width, height }
     /// 设置分三类：mac = 电脑上的拾景（遥控改的），phone = 这台手机（离线缓存等），about = 版本和签名
     @AppStorage("settingsGroup") private var groupRaw = "mac"
     @AppStorage(WallPreview.swipeHapticsKey) private var previewSwipeHaptics = true
@@ -57,6 +62,10 @@ struct SettingsPage: View {
             if session.savingSettings {
                 ToolbarItem(placement: .automatic) { ProgressView() } // 正在把改动发给电脑
             }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") { focusedResField = nil }
+            }
         }
         .connectionToolbar(session)
     }
@@ -95,6 +104,7 @@ struct SettingsPage: View {
                 case .about: aboutContent(state)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .contentWidthCap(max: 680)
         }
     }
@@ -282,7 +292,7 @@ struct SettingsPage: View {
     @ViewBuilder
     private func filterSection(_ set: RemoteSettings, _ disabled: Bool) -> some View {
         Section {
-            toggle("删除不合格的原图", set.deleteDuringFilter, key: "delete_during_filter", tint: .red, disabled: disabled)
+            toggle("删除不合格原图", set.deleteDuringFilter, key: "delete_during_filter", tint: .red, disabled: disabled)
             if let incremental = set.incremental {
                 toggle("增量筛选", incremental, key: "incremental", disabled: disabled)
             }
@@ -327,17 +337,22 @@ struct SettingsPage: View {
         }
     }
 
-    /// 画质要求：预设菜单 + 自定义时两个步进器（改动攒 0.6 秒再发给电脑）。
+    /// 画质要求：预设菜单 + 自定义时支持精确输入任意整数（1–99999 像素）和步进微调（改动攒 0.6 秒再发给电脑）。
     @ViewBuilder
     private func resolutionSection(_ set: RemoteSettings, disabled: Bool) -> some View {
         let presets = set.minPresets ?? []
         let isCustom = customResolution || set.presetIndex == presets.count
+        let curW = draftW ?? set.minWidth ?? 3840
+        let curH = draftH ?? set.minHeight ?? 2160
         Section {
             Picker("最低分辨率", selection: Binding(
                 get: { isCustom ? presets.count : set.presetIndex },
                 set: { i in
+                    focusedResField = nil
                     if i == presets.count {
                         customResolution = true
+                        widthText = "\(curW)"
+                        heightText = "\(curH)"
                         return
                     }
                     guard i < presets.count else { return }
@@ -347,6 +362,8 @@ struct SettingsPage: View {
                     draftW = nil
                     draftH = nil
                     let p = presets[i]
+                    widthText = "\(p.w)"
+                    heightText = "\(p.h)"
                     Task { await session.updateSettings(["min_width": p.w, "min_height": p.h]) }
                 }
             )) {
@@ -358,23 +375,112 @@ struct SettingsPage: View {
             }
             .disabled(disabled)
             if isCustom {
-                Stepper(value: Binding(
-                    get: { draftW ?? set.minWidth ?? 3840 },
-                    set: { w in setResolution(w: w, h: draftH ?? set.minHeight ?? 2160) }
-                ), in: 100...99999, step: 100) {
-                    LabeledContent("宽", value: "\(draftW ?? set.minWidth ?? 0) 像素")
+                resolutionInputRow(
+                    label: "宽",
+                    field: .width,
+                    value: curW,
+                    text: $widthText,
+                    disabled: disabled,
+                    onValueChange: { w in
+                        setResolution(w: w, h: draftH ?? set.minHeight ?? 2160)
+                    }
+                )
+                resolutionInputRow(
+                    label: "高",
+                    field: .height,
+                    value: curH,
+                    text: $heightText,
+                    disabled: disabled,
+                    onValueChange: { h in
+                        setResolution(w: draftW ?? set.minWidth ?? 3840, h: h)
+                    }
+                )
+                .onAppear {
+                    widthText = "\(curW)"
+                    heightText = "\(curH)"
                 }
-                .disabled(disabled)
-                Stepper(value: Binding(
-                    get: { draftH ?? set.minHeight ?? 2160 },
-                    set: { h in setResolution(w: draftW ?? set.minWidth ?? 3840, h: h) }
-                ), in: 100...99999, step: 100) {
-                    LabeledContent("高", value: "\(draftH ?? set.minHeight ?? 0) 像素")
+                .onChange(of: set.minWidth) { _, newW in
+                    if focusedResField != .width, draftW == nil, let newW {
+                        widthText = "\(newW)"
+                    }
                 }
-                .disabled(disabled)
+                .onChange(of: set.minHeight) { _, newH in
+                    if focusedResField != .height, draftH == nil, let newH {
+                        heightText = "\(newH)"
+                    }
+                }
+                .onChange(of: focusedResField) { oldField, _ in
+                    if oldField == .width {
+                        if let parsed = ResolutionInputLogic.parse(widthText) {
+                            widthText = "\(parsed)"
+                            if parsed != curW {
+                                setResolution(w: parsed, h: curH)
+                            }
+                        } else {
+                            widthText = "\(curW)"
+                        }
+                    } else if oldField == .height {
+                        if let parsed = ResolutionInputLogic.parse(heightText) {
+                            heightText = "\(parsed)"
+                            if parsed != curH {
+                                setResolution(w: curW, h: parsed)
+                            }
+                        } else {
+                            heightText = "\(curH)"
+                        }
+                    }
+                }
             }
         } header: {
             HelpHeader("画质要求", "只选横图（宽高比大于 1.1），分辨率不低于这里设定的值。")
+        }
+    }
+
+    private func resolutionInputRow(
+        label: String,
+        field: ResolutionField,
+        value: Int,
+        text: Binding<String>,
+        disabled: Bool,
+        onValueChange: @escaping (Int) -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+            Spacer(minLength: 8)
+            TextField("", text: text)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .focused($focusedResField, equals: field)
+                .frame(width: 78)
+                .textFieldStyle(.roundedBorder)
+                .disabled(disabled)
+                .accessibilityLabel("最低\(label)度像素")
+                .onChange(of: text.wrappedValue) { _, newVal in
+                    guard focusedResField == field else { return }
+                    let digits = newVal.filter(\.isNumber)
+                    if digits != newVal {
+                        text.wrappedValue = digits
+                    }
+                    if let parsed = ResolutionInputLogic.parse(digits), parsed != value {
+                        onValueChange(parsed)
+                    }
+                }
+            Text("像素")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Stepper("", value: Binding(
+                get: { value },
+                set: { next in
+                    focusedResField = nil
+                    let clamped = ResolutionInputLogic.clamp(next)
+                    text.wrappedValue = "\(clamped)"
+                    onValueChange(clamped)
+                }
+            ), in: ResolutionInputLogic.minPixels...ResolutionInputLogic.maxPixels, step: 100)
+                .labelsHidden()
+                .disabled(disabled)
+                .accessibilityLabel("调整最低\(label)度")
         }
     }
 
@@ -484,17 +590,19 @@ struct SettingsPage: View {
         }
     }
 
-    /// 自定义分辨率：步进器连点时先改草稿，停手 0.6 秒再一起发给电脑。
+    /// 自定义分辨率：输入或步进时先改草稿，停手 0.6 秒再一起发给电脑。
     private func setResolution(w: Int, h: Int) {
-        draftW = w
-        draftH = h
+        let cw = ResolutionInputLogic.clamp(w)
+        let ch = ResolutionInputLogic.clamp(h)
+        draftW = cw
+        draftH = ch
         resTask?.cancel()
         resTask = Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
             resTask = nil
-            await session.updateSettings(["min_width": w, "min_height": h])
-            if draftW == w, draftH == h {
+            await session.updateSettings(["min_width": cw, "min_height": ch])
+            if draftW == cw, draftH == ch {
                 draftW = nil
                 draftH = nil
             }
@@ -503,6 +611,7 @@ struct SettingsPage: View {
 
     /// 离开设置页时把仍在防抖等待中的张数或分辨率草稿立即发出，避免切页静默丢弃修改。
     private func flushPendingEdits() {
+        focusedResField = nil
         var patch: [String: any Sendable] = [:]
         if countTask != nil, let n = draftCount {
             patch["sample_count"] = n

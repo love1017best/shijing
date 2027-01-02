@@ -586,6 +586,57 @@ private func testDeletionDaySummaryLogic() throws {
         DeletionDaySummaryLogic.countText(filter: -1, manual: 2) == "手动 2 张",
         "负数输入应按 0 处理"
     )
+
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+    let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 12))!
+    let sameYear = cal.date(from: DateComponents(year: 2026, month: 5, day: 3, hour: 9))!
+    let lastYear = cal.date(from: DateComponents(year: 2025, month: 12, day: 1, hour: 9))!
+    try expect(
+        DeletionDaySummaryLogic.dayHeading(for: sameYear, now: now, calendar: cal) == "5月3日 周日",
+        "当年日期标题应与桌面端一致为「5月3日 周日」"
+    )
+    try expect(
+        DeletionDaySummaryLogic.dayHeading(for: lastYear, now: now, calendar: cal) == "2025年12月1日 周一",
+        "跨年日期标题应与桌面端一致为「2025年12月1日 周一」"
+    )
+}
+
+private func testLogFilterAndResolutionInputLogic() throws {
+    let sample = [
+        "========================================",
+        "▶ 2026-11-09 18:58:24 开始运行",
+        "📂 处理文件夹: set0",
+        "复制: a.jpg ➡️ b.jpg",
+        "⚠️ 跳过无权限目录",
+        "[set0] 🗑️ 待删除: x.jpg  (竖屏 1080×1920)",
+        "[set0] 🔥 已删除: y.jpg  (分辨率不足)",
+        "❌ 失败: 写入失败",
+        "⏹️ 已停止",
+        "✅ 全部完成",
+    ]
+
+    let allBuilt = LogFilterLogic.buildRows(from: sample, problemsOnly: false)
+    try expect(allBuilt.rows.count == sample.count, "全部模式应保留所有日志行")
+    try expect(allBuilt.problemCount == 5, "警告、待删除、已删除、失败、停止共 5 条问题行")
+
+    let probBuilt = LogFilterLogic.buildRows(from: sample, problemsOnly: true)
+    try expect(probBuilt.problemCount == 5, "只看问题模式下问题计数应保持一致")
+    try expect(probBuilt.rows.count == 6, "只看问题模式应保留 1 条运行头 + 5 条问题行")
+    try expect(probBuilt.rows[0].kind == .runHeader, "只看问题模式应保留开始运行头")
+    try expect(!LogFilterLogic.isDeletedLine("[set0] 🗑️ 待删除: x.jpg"), "待删除行不是已删除")
+    try expect(LogFilterLogic.isDeletedLine("[set0] 🔥 已删除: y.jpg"), "已删除行应判定为已删除")
+    try expect(LogFilterLogic.classify("归档失败: 目录只读") == .error, "归档失败应归为错误行")
+
+    try expect(ResolutionInputLogic.parse("2560") == 2560, "非整百精确像素应正常解析")
+    try expect(ResolutionInputLogic.parse("1") == 1, "下限 1 像素应允许")
+    try expect(ResolutionInputLogic.parse("120000") == 99_999, "超过上限应钳位到 99999")
+    try expect(ResolutionInputLogic.parse("0") == nil, "0 像素应视为非法")
+    try expect(ResolutionInputLogic.parse("-100") == nil, "负数像素应视为非法")
+    try expect(ResolutionInputLogic.parse("") == nil, "空字符串应视为非法")
+    try expect(ResolutionInputLogic.parse("abc") == nil, "非数字应视为非法")
+    try expect(ResolutionInputLogic.step(50, delta: -100) == 1, "向下步进应钳位到 1")
+    try expect(ResolutionInputLogic.step(99_950, delta: 100) == 99_999, "向上步进应钳位到 99999")
 }
 
 @main
@@ -607,6 +658,7 @@ struct IOSLogicTestMain {
             try testHighResCacheMode()
             try testForegroundRecoveryLogic()
             try testDeletionDaySummaryLogic()
+            try testLogFilterAndResolutionInputLogic()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

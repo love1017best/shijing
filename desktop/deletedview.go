@@ -14,15 +14,16 @@ import (
 
 // deletedPageState 集中管理「删除记录」页筛选/折叠/列表缓存与图库页「不再选」虚拟列表状态。
 type deletedPageState struct {
-	delFilter    bool
-	delManual    bool
-	delClosed    map[string]bool
-	delClosedSeq uint64
-	delList      ui.ListState
-	delHeadH     float32
-	delView      deletedViewCache
-	delCache     deleteCache
-	excludedList ui.ListState
+	delFilter                 bool
+	delManual                 bool
+	delClosed                 map[string]bool
+	delClosedSeq              uint64
+	delList                   ui.ListState
+	delHeadH                  float32
+	delView                   deletedViewCache
+	delCache                  deleteCache
+	excludedList              ui.ListState
+	confirmRestoreAllExcluded bool
 }
 
 type deletedRowKind int
@@ -337,7 +338,7 @@ func (a *app) excludedSection(c *ui.Context) {
 			helpDot(c, "不再选的图片", "在概览页或壁纸页选了「移出并不再选它」的原图，采样时会跳过。原图没有删除。")
 			ui.Text(c, fmt.Sprint(len(a.cfg.Excluded))).FontSize(12).TextColor(t.TextMuted)
 			ui.Spacer(c)
-			ui.Button(c, "全部恢复").OnClick(func() { a.cfg.Excluded = []string{} })
+			ui.Button(c, "全部恢复").OnClick(func() { a.confirmRestoreAllExcluded = true })
 		})
 		panel(c).Padding(4, 0).Children(func() {
 			if len(a.cfg.Excluded) <= excludedInlineMax {
@@ -351,6 +352,28 @@ func (a *app) excludedSection(c *ui.Context) {
 					renderRow(a.cfg.Excluded[i])
 				}
 			}).Height(360)
+		})
+	})
+}
+
+// restoreAllExcludedModal 为「不再选」名单的「全部恢复」提供二次确认，与移动端保持一致。
+func (a *app) restoreAllExcludedModal(c *ui.Context) {
+	if len(a.cfg.Excluded) == 0 {
+		a.confirmRestoreAllExcluded = false
+		return
+	}
+	modalDialog(c, &a.confirmRestoreAllExcluded, "恢复全部不再选的图片", func() {
+		t := c.Theme()
+		ui.Column(c).Width(400).Gap(14).Padding(20).Children(func() {
+			ui.Text(c, fmt.Sprintf("恢复全部 %d 张？", len(a.cfg.Excluded))).FontSize(15).Bold()
+			muted(c, "恢复后，这些原图下次换壁纸会重新参与采样。")
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				ui.Button(c, "取消").OnClick(func() { a.confirmRestoreAllExcluded = false })
+				ui.Button(c, "确认恢复").Background(t.Accent).TextColor(ui.RGB(255, 255, 255)).OnClick(func() {
+					a.cfg.Excluded = []string{}
+					a.confirmRestoreAllExcluded = false
+				})
+			})
 		})
 	})
 }

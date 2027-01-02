@@ -44,8 +44,14 @@ final class PreviewAndLogicTests: XCTestCase {
             AllWallpapersView.folderName(of: TestFixtures.makeWall("3.jpg", source: "/Volumes/Media0/单层/3.jpg")),
             "单层"
         )
-        XCTAssertNil(AllWallpapersView.folderName(of: TestFixtures.makeWall("4.jpg", source: nil)))
-        XCTAssertNil(AllWallpapersView.folderName(of: TestFixtures.makeWall("5.jpg", source: "")))
+        XCTAssertEqual(
+            AllWallpapersView.folderName(of: TestFixtures.makeWall("4.jpg", source: nil)),
+            "未记录原图"
+        )
+        XCTAssertEqual(
+            AllWallpapersView.folderName(of: TestFixtures.makeWall("5.jpg", source: "")),
+            "未记录原图"
+        )
     }
 
     func testWallActionAvailabilityAndEnablement() {
@@ -492,5 +498,13 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: 0, manual: 3), "手动 3 张")
         XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: 0, manual: 0), "0 张")
         XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: -2, manual: 4), "手动 4 张")
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 12))!
+        let sameYear = cal.date(from: DateComponents(year: 2026, month: 5, day: 3, hour: 9))!
+        let lastYear = cal.date(from: DateComponents(year: 2025, month: 12, day: 1, hour: 9))!
+        XCTAssertEqual(DeletionDaySummaryLogic.dayHeading(for: sameYear, now: now, calendar: cal), "5月3日 周日")
+        XCTAssertEqual(DeletionDaySummaryLogic.dayHeading(for: lastYear, now: now, calendar: cal), "2025年12月1日 周一")
     }
 }

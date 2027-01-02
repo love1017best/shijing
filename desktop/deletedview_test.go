@@ -51,7 +51,7 @@ func TestDeletedPageFilterChipsAndCollapse(t *testing.T) {
 	}
 
 	// 点日期标题收起、再点展开
-	day := time.Now().Format("1月2日")
+	day := formatDayHeading(time.Now(), time.Now())
 	click(t, tt, day+"，3 张（筛选 2、手动 1），点击收起")
 	tt.Frame()
 	if tt.HasText("a.jpg") || !tt.HasText("点击展开") {
@@ -126,5 +126,36 @@ func TestDeletedViewShowsAllRecordsWithout500Cap(t *testing.T) {
 	}
 	if dayCounts[0] != "400 张（筛选 360、手动 40）" || dayCounts[1] != "220 张（筛选 198、手动 22）" {
 		t.Errorf("每日分类统计不符合预期: %v", dayCounts)
+	}
+}
+
+func TestExcludedRestoreAllConfirmation(t *testing.T) {
+	f, tt := newFakeApp(t)
+	f.cfg.Excluded = []string{"/Volumes/Media0/a.jpg", "/Volumes/Media0/b.jpg"}
+	tt.Frame()
+	click(t, tt, "图库")
+	tt.Frame()
+
+	// 点击「全部恢复」只弹出确认框，不直接清空
+	click(t, tt, "全部恢复")
+	tt.Frame()
+	if len(f.cfg.Excluded) != 2 || !tt.HasText("恢复全部 2 张？") {
+		t.Fatalf("点击全部恢复应弹出二次确认且暂不清空: excluded=%v texts=%q", f.cfg.Excluded, tt.Texts())
+	}
+
+	// 点「取消」关闭弹层并保留名单
+	click(t, tt, "取消")
+	tt.Frame()
+	if len(f.cfg.Excluded) != 2 || tt.HasText("恢复全部 2 张？") {
+		t.Fatalf("取消后应关闭确认框并保留名单: excluded=%v texts=%q", f.cfg.Excluded, tt.Texts())
+	}
+
+	// 再次点「全部恢复」并确认，清空名单
+	click(t, tt, "全部恢复")
+	tt.Frame()
+	click(t, tt, "确认恢复")
+	tt.Frame()
+	if len(f.cfg.Excluded) != 0 {
+		t.Fatalf("确认恢复后应清空不再选名单: %v", f.cfg.Excluded)
 	}
 }

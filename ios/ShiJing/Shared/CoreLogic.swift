@@ -813,8 +813,24 @@ enum HighResCacheMode: String, CaseIterable, Sendable {
     }
 }
 
-/// 「删除记录」按天分组标题的分类统计文案（与桌面端 `formatDayDeleteCount` 口径一致）。
+/// 「删除记录」按天分组标题的日期格式与分类统计文案（与桌面端 `formatDayHeading` / `formatDayDeleteCount` 口径一致）。
 enum DeletionDaySummaryLogic {
+    private static let zhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+
+    /// 按天分组的日期标题：当年显示「1月2日 周六」，跨年补全年份「2006年1月2日 周五」。
+    static func dayHeading(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let y = calendar.component(.year, from: date)
+        let nowY = calendar.component(.year, from: now)
+        let m = calendar.component(.month, from: date)
+        let d = calendar.component(.day, from: date)
+        let wd = calendar.component(.weekday, from: date)
+        let w = (1...7).contains(wd) ? zhWeekdays[wd - 1] : ""
+        if y != nowY {
+            return "\(y)年\(m)月\(d)日 \(w)"
+        }
+        return "\(m)月\(d)日 \(w)"
+    }
+
     /// 返回单日删除记录的数量摘要：
     /// 既有筛选删除又有手动删除时显示「N 张（筛选 F、手动 M）」，只有一类时显示「筛选 F 张」或「手动 M 张」。
     static func countText(filter: Int, manual: Int) -> String {
@@ -826,5 +842,121 @@ enum DeletionDaySummaryLogic {
         case (false, true): return "手动 \(m) 张"
         case (false, false): return "0 张"
         }
+    }
+}
+
+/// 运行日志分类与「只看问题」筛选逻辑（与桌面端 `parseLogLine` / `isProblem` / `showsLog` 口径一致）。
+enum LogFilterLogic {
+    enum LineKind: Equatable, Sendable {
+        case skip
+        case runHeader
+        case normal
+        case warn
+        case error
+        case delete
+        case stop
+    }
+
+    struct IndexedLine: Identifiable, Equatable, Sendable {
+        let id: Int
+        let text: String
+        let kind: LineKind
+    }
+
+    /// 去掉行首空白与前导 emoji/符号，用于匹配「失败:」「归档失败」等错误前缀。
+    private static func stripLeadingSymbols(_ s: String) -> String {
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        var idx = trimmed.unicodeScalars.startIndex
+        while idx < trimmed.unicodeScalars.endIndex {
+            let u = trimmed.unicodeScalars[idx]
+            if u.properties.generalCategory == .otherSymbol || u.value == 0xFE0F || u.value == 0x200D {
+                idx = trimmed.unicodeScalars.index(after: idx)
+            } else {
+                break
+            }
+        }
+        return String(trimmed.unicodeScalars[idx...]).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// 对单行原始日志进行类型判定（按 Unicode 标量匹配 emoji，避免 Swift 字素簇比较忽略带 U+FE0F 的变体）。
+    static func classify(_ line: String) -> LineKind {
+        let raw = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty || raw.hasPrefix("===") || raw.hasPrefix("───") {
+            return .skip
+        }
+        let scalars = raw.unicodeScalars
+        if scalars.first == "\u{25B6}" { // ▶
+            return .runHeader
+        }
+        if raw.hasPrefix("[") && (scalars.contains("\u{1F525}") || scalars.contains("\u{1F5D1}")) { // 🔥 / 🗑
+            return .delete
+        }
+        let cleaned = stripLeadingSymbols(raw)
+        if scalars.contains("\u{274C}") || cleaned.hasPrefix("失败:") || cleaned.hasPrefix("归档失败") { // ❌
+            return .error
+        }
+        if scalars.contains("\u{26A0}") { // ⚠
+            return .warn
+        }
+        if scalars.contains("\u{23F9}") { // ⏹
+            return .stop
+        }
+        return .normal
+    }
+
+    /// 是否计入「只看问题」的问题行（警告、错误、删除、停止）。
+    static func isProblem(_ kind: LineKind) -> Bool {
+        switch kind {
+        case .warn, .error, .delete, .stop: true
+        case .skip, .runHeader, .normal: false
+        }
+    }
+
+    static func isProblem(_ line: String) -> Bool {
+        isProblem(classify(line))
+    }
+
+    /// 区分「已删除」（真实删除原图，红色）与「待删除」（模拟筛选提示，橙色）。
+    static func isDeletedLine(_ line: String) -> Bool {
+        line.contains("已删除") || line.unicodeScalars.contains("\u{1F525}")
+    }
+
+    /// 一次遍历统计问题条数并生成当前筛选下要显示的行列表；
+    /// 「只看问题」开启时保留问题行与每次运行的 `▶` 开始头（与桌面端一致）。
+    static func buildRows(from lines: [String], problemsOnly: Bool) -> (rows: [IndexedLine], problemCount: Int) {
+        var rows: [IndexedLine] = []
+        rows.reserveCapacity(problemsOnly ? min(lines.count, 64) : lines.count)
+        var problems = 0
+        for (i, line) in lines.enumerated() {
+            let kind = classify(line)
+            let prob = isProblem(kind)
+            if prob { problems += 1 }
+            if !problemsOnly || prob || kind == .runHeader {
+                rows.append(IndexedLine(id: i, text: line, kind: kind))
+            }
+        }
+        return (rows, problems)
+    }
+}
+
+/// 自定义最低分辨率输入校验与步进范围（与桌面端 `1–99999` 像素范围一致）。
+enum ResolutionInputLogic {
+    static let minPixels = 1
+    static let maxPixels = 99_999
+
+    static func clamp(_ value: Int) -> Int {
+        min(max(value, minPixels), maxPixels)
+    }
+
+    /// 解析用户输入的像素值：仅接受正整数（`>= 1`），超过上限自动钳位到 `maxPixels`；
+    /// 空字符串、非数字或 `<= 0` 返回 nil。
+    static func parse(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let v = Int(trimmed), v >= minPixels else { return nil }
+        return min(v, maxPixels)
+    }
+
+    static func step(_ current: Int, delta: Int) -> Int {
+        clamp(current + delta)
     }
 }

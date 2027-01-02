@@ -310,9 +310,9 @@ struct AllWallpapersView: View {
         return "全部壁纸（\(session.walls.count)）"
     }
 
-    /// 原图所在的目录（纯 Swift 路径切分，去掉 /Volumes/xxx 挂载点，最多留两级，不然菜单里放不下）
-    static func folderName(of w: Wallpaper) -> String? {
-        guard let src = w.source, !src.isEmpty else { return nil }
+    /// 原图所在的目录（纯 Swift 路径切分，去掉 /Volumes/xxx 挂载点，最多留两级；无原图记录归入「未记录原图」，与电脑端一致）
+    static func folderName(of w: Wallpaper) -> String {
+        guard let src = w.source, !src.isEmpty else { return "未记录原图" }
         guard let lastSlash = src.lastIndex(of: "/") else { return "根目录" }
         var comps = src[..<lastSlash].split(separator: "/")
         if comps.count >= 2, comps[0] == "Volumes" { comps.removeFirst(2) }
@@ -327,10 +327,9 @@ struct AllWallpapersView: View {
         var nums = [String: Int](minimumCapacity: walls.count)
         for (i, w) in walls.enumerated() {
             nums[w.id] = i + 1
-            if let f = Self.folderName(of: w) {
-                byWall[w.id] = f
-                counts[f, default: 0] += 1
-            }
+            let f = Self.folderName(of: w)
+            byWall[w.id] = f
+            counts[f, default: 0] += 1
         }
         folderByWall = byWall
         folderCounts = counts

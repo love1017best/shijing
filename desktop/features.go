@@ -50,12 +50,15 @@ func unixSec(t time.Time) int64 {
 	return t.Unix()
 }
 
-// formatDayHeading 格式化「删除记录」等按天分组标题：当年显示「1月2日」，跨年补全年份「2006年1月2日」。
+var zhWeekdays = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+// formatDayHeading 格式化「删除记录」等按天分组标题：当年显示「1月2日 周六」，跨年补全年份「2006年1月2日 周五」。
 func formatDayHeading(at, now time.Time) string {
+	wd := zhWeekdays[at.Weekday()]
 	if at.Year() != now.Year() {
-		return at.Format("2006年1月2日")
+		return at.Format("2006年1月2日") + " " + wd
 	}
-	return at.Format("1月2日")
+	return at.Format("1月2日") + " " + wd
 }
 
 // formatShortTime 格式化简短时间：当年显示「1月2日 15:04」，跨年补全年份「2006年1月2日 15:04」。

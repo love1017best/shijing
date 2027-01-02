@@ -46,10 +46,10 @@ func TestDateFormattingCrossYearAndZeroUnixGuard(t *testing.T) {
 	sameYear := time.Date(2026, 5, 3, 9, 8, 0, 0, time.Local)
 	lastYear := time.Date(2025, 12, 1, 9, 8, 0, 0, time.Local)
 
-	if got := formatDayHeading(sameYear, now); got != "5月3日" {
+	if got := formatDayHeading(sameYear, now); got != "5月3日 周日" {
 		t.Errorf("当年分组标题 = %q", got)
 	}
-	if got := formatDayHeading(lastYear, now); got != "2025年12月1日" {
+	if got := formatDayHeading(lastYear, now); got != "2025年12月1日 周一" {
 		t.Errorf("跨年分组标题 = %q", got)
 	}
 	if got := formatShortTime(sameYear, now); got != "5月3日 09:08" {
@@ -89,8 +89,8 @@ func TestDeletedPageShowsYearForPreviousYearGroup(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "删除记录")
 	tt.Frame()
-	want := lastYear.Format("2006年1月2日")
+	want := formatDayHeading(lastYear, time.Now())
 	if !tt.HasText(want) {
-		t.Fatalf("跨年删除记录分组标题应包含年份 %q，实际文本: %q", want, tt.Texts())
+		t.Fatalf("跨年删除记录分组标题应包含年份与星期 %q，实际文本: %q", want, tt.Texts())
 	}
 }

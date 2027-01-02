@@ -134,11 +134,13 @@ func TestRemoteLogDeletionsOriginal(t *testing.T) {
 	withWalls(t, h)
 	tok := h.pair(t, "iPhone")
 
-	h.appendLog("第一行\n第二行")
+	for i := range 520 {
+		h.appendLog(fmt.Sprintf("日志行-%03d", i))
+	}
 	_, data := h.do(t, "GET", "/api/log", tok, nil)
 	lines := data["lines"].([]any)
-	if len(lines) < 2 || lines[len(lines)-1] != "第二行" {
-		t.Fatalf("log = %v", data)
+	if len(lines) < 520 || lines[len(lines)-1] != "日志行-519" {
+		t.Fatalf("/api/log 应返回完整日志不截断 400 行，实际 %d 行", len(lines))
 	}
 
 	core.LogDeletion(h.paths.DeleteLog, "/Volumes/Media0/Lib/set1/p.jpg", 3840, 2160, "竖屏 1080×1920")

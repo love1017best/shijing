@@ -48,7 +48,6 @@ type remoteSettings struct {
 }
 
 const (
-	remoteLogLines     = 400 // /api/log 最多给多少行
 	remoteMaxSampleCnt = 9999
 	remoteMaxPixels    = 99999
 )
@@ -199,11 +198,11 @@ func onOff(v bool) string {
 	return "：关闭"
 }
 
-// handleLog 给最近的运行日志（和电脑上「日志」里看到的一样，按行），支持 ETag 条件请求与 gzip 压缩。
+// handleLog 给完整的运行日志（与电脑端保留上限一致，受 maxLogLines 约束），支持 ETag 条件请求与 gzip 压缩。
 func (rs *remoteServer) handleLog(w http.ResponseWriter, r *http.Request, _ string) {
 	var lines []string
 	if !rs.onMainOrFail(w, func() {
-		lines = slices.Clone(rs.a.log[max(0, len(rs.a.log)-remoteLogLines):])
+		lines = slices.Clone(rs.a.log)
 	}) {
 		return
 	}

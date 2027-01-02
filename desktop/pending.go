@@ -21,13 +21,15 @@ import (
 
 // pendingQueueState 集中管理图库未连接时排队的原图删除队列与后台执行协调状态。
 type pendingQueueState struct {
-	pending         []core.PendingDelete
-	pendingBusy     bool // 正在后台执行队列
-	pendingShown    bool // 「待删除的原图」弹层
-	pendingMu       sync.Mutex
-	pendingCanceled map[string]bool // 后台 RunPending 执行期间被取消的路径
-	deletingWalls   map[string]bool // 正在后台删除 NAS 原图的壁纸路径，防重复点击与并发操作
-	deletingName    string          // 当前正在删除的原图文件名，供进度遮罩展示
+	pending                 []core.PendingDelete
+	pendingBusy             bool // 正在后台执行队列
+	pendingShown            bool // 「待删除的原图」弹层
+	confirmCancelAllPending bool // 「全部取消」二次确认条
+	pendingList             ui.ListState
+	pendingMu               sync.Mutex
+	pendingCanceled         map[string]bool // 后台 RunPending 执行期间被取消的路径
+	deletingWalls           map[string]bool // 正在后台删除 NAS 原图的壁纸路径，防重复点击与并发操作
+	deletingName            string          // 当前正在删除的原图文件名，供进度遮罩展示
 }
 
 // isDeletingOriginal 返回当前是否有正在进行的原图删除操作。
@@ -291,43 +293,63 @@ func (a *app) pendingBar(c *ui.Context) {
 	})
 }
 
-// pendingModal 列出队列里的每一条，可以逐条取消或全部取消。
+// pendingModal 列出队列里的全部条目（可滚动），可以逐条取消或在二次确认后全部取消。
 func (a *app) pendingModal(c *ui.Context) {
 	if len(a.pending) == 0 {
 		a.pendingShown = false
+		a.confirmCancelAllPending = false
+		return
+	}
+	if !a.pendingShown {
+		a.confirmCancelAllPending = false
 		return
 	}
 	modalDialog(c, &a.pendingShown, "待删除的原图", func() {
+		t := c.Theme()
 		ui.Column(c).Width(520).Gap(12).Padding(20).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconClock).FontSize(16)
-				ui.Text(c, "待删除的原图").FontSize(15).Bold()
+				ui.Text(c, fmt.Sprintf("待删除的原图（%d 项）", len(a.pending))).FontSize(15).Bold()
 				ui.Spacer(c)
-				ui.Button(c, "全部取消").OnClick(a.cancelAllPending)
+				if !a.confirmCancelAllPending {
+					ui.Button(c, "全部取消").OnClick(func() { a.confirmCancelAllPending = true })
+				}
 			})
 			muted(c, "图库未连接时点的「删除原图」会先排在这里，图库连上后自动删除并记入删除记录；排队期间改过的文件跳过不删。")
 			muted(c, "取消后原图保留；想把移出的壁纸放回文件夹，按 ⌘Z 撤销。")
-			ui.Column(c).MaxHeight(320).Gap(2).Children(func() {
-				list := a.pending
-				if len(list) > 8 {
-					list = list[:8] // 弹层不滚动：先取消几条，剩下的自然露出来
-				}
-				for i, e := range list {
-					i, e := i, e
-					ui.Row(c).Fill().Padding(7, 8).Radius(8).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							ui.Text(c, filepath.Base(e.Path)).FontSize(12.5).SingleLine()
-							muted(c, tildify(filepath.Dir(e.Path))).FontSize(11.5).SingleLine()
-						})
-						ui.Button(c, "取消").OnClick(func() { a.cancelPending(i) })
+			if a.confirmCancelAllPending {
+				ui.Row(c).AlignSelf(ui.Stretch).Padding(10, 12).Radius(10).Gap(8).AlignItems(ui.Center).
+					Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+					ui.Text(c, fmt.Sprintf("取消全部 %d 项排队删除？取消后原图会保留在图库里。", len(a.pending))).
+						FontSize(12).Shrink(1).MinWidth(0)
+					ui.Spacer(c)
+					ui.Button(c, "返回").OnClick(func() { a.confirmCancelAllPending = false })
+					ui.Button(c, "确认全部取消").Background(t.Danger).TextColor(ui.RGB(255, 255, 255)).OnClick(func() {
+						a.confirmCancelAllPending = false
+						a.cancelAllPending()
 					})
+				})
+			}
+			listH := min(float32(320), max(float32(52), float32(len(a.pending))*52))
+			ui.List(c, &a.pendingList, len(a.pending), func(i int) {
+				if i < 0 || i >= len(a.pending) {
+					return
 				}
-				if rest := len(a.pending) - len(list); rest > 0 {
-					muted(c, fmt.Sprintf("还有 %d 项…（取消上方条目后会继续显示）", rest))
-				}
-			})
+				e := a.pending[i]
+				c.Key(e.Path)
+				ui.Row(c).Fill().Padding(7, 8).Radius(8).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+						ui.Text(c, filepath.Base(e.Path)).FontSize(12.5).SingleLine()
+						muted(c, tildify(filepath.Dir(e.Path))).FontSize(11.5).SingleLine()
+					})
+					ui.Button(c, "取消").OnClick(func() { a.cancelPending(i) })
+				})
+			}).Height(listH)
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				ui.Button(c, "关闭").OnClick(func() { a.pendingShown = false })
+				ui.Button(c, "关闭").OnClick(func() {
+					a.pendingShown = false
+					a.confirmCancelAllPending = false
+				})
 			})
 		})
 	})

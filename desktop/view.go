@@ -114,6 +114,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	// 预览是全局的：概览的缩略图、横幅，壁纸页的格子都能打开它
 	a.previewModal(c)
+	a.restoreAllExcludedModal(c)
 	a.pairModal(c)
 	a.qrPairModal(c)
 	a.renameModal(c)

@@ -149,12 +149,18 @@ func (a *app) wallCell(c *ui.Context, p string, number int) {
 		// 解码过了但读不了：说明白，别留一块空白
 		cell.Center()
 	}
-	if bmp != nil || tried || a.wallSelecting {
+	if bmp != nil || tried || a.wallSelecting || number > 0 {
 		cell.Children(func() {
 			if bmp != nil {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
 			} else if tried {
 				ui.Text(c, "无法读取").FontSize(11).TextColor(t.TextMuted)
+			}
+			if number > 0 {
+				ui.Box(c).Absolute().Bottom(5).Right(5).Padding(1, 5).Radius(4).
+					Background(ui.RGBA(0, 0, 0, 0.5)).Children(func() {
+					ui.Text(c, fmt.Sprint(number)).FontSize(10.5).TextColor(ui.RGB(255, 255, 255))
+				})
 			}
 			if a.wallSelecting {
 				ui.Box(c).Absolute().Top(6).Right(6).Size(20, 20).Radius(10).Border(1, ui.RGBA(255, 255, 255, 0.85)).
