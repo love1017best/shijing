@@ -311,7 +311,7 @@ func (a *app) floatingTopNav(c *ui.Context) {
 
 			for _, it := range entries {
 				selected := a.page == it.id
-				btn := ui.ButtonBase(c).Key(it.id).Size(36, 32).Radius(16).Center().
+				btn := ui.ButtonBase(c.Key(it.id)).Size(36, 32).Radius(16).Center().
 					Label(it.label).Tooltip(it.label).Cursor(ui.CursorPointer)
 				var bg ui.Color
 				iconColor := gt.TextMuted
@@ -392,7 +392,7 @@ func (a *app) glassSidebar(c *ui.Context) {
 	ui.Scroll(c).Grow(1).Padding(0, 6, 10, 6).Gap(2).Role(ui.RoleTree).Label("页面").Children(func() {
 		for _, it := range entries {
 			selected := a.page == it.id
-			row := ui.ButtonBase(c).Key(it.id).Row().AlignItems(ui.Center).Gap(9).
+			row := ui.ButtonBase(c.Key(it.id)).Row().AlignItems(ui.Center).Gap(9).
 				Padding(7, 10).Radius(t.Radius).Shrink(0).Role(ui.RoleTreeItem).
 				Cursor(ui.CursorPointer)
 			var bg ui.Color

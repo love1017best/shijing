@@ -72,6 +72,13 @@ func main() {
 	a.loadPending()                                  // 上次图库没连上时排队的删除原图
 
 	mygo.App.WhenReady(func() {
+		// MyGo v0.11+ 的 App.Run 会在打包版中重设 debug.SetCrashOutput 到 PathLogs；
+		// 在 WhenReady 中重新绑定到拾景数据目录 logs/crash.log，避免覆盖。
+		if diag != nil {
+			if err := diag.InstallCrashOutput(); err != nil {
+				diag.Printf("CRASH", "就绪后重设崩溃转储输出失败: %v", err)
+			}
+		}
 		var win *mygo.Window
 		// 每次回主线程改完状态都提交（同步派生状态、按需落盘并发布快照给手机遥控，窗口隐藏时 view 不一定会重画）；
 		// 若 fn 内已显式调用 commitState（例如 remote.onMain 响应前先提交），此处不再重复执行。

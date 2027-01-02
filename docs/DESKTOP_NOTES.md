@@ -28,7 +28,7 @@
 ## 2. 桌面端 GUI（MyGo）与图像处理
 
 - **MyGo 维护与布局**：
-  - 依赖 MyGo v0.8.x，升级前查阅 `desktop/.agents/skills/mygo-maintenance/SKILL.md` 并用 `go tool mygo migrate-ui .` 预览迁移。
+  - 依赖 MyGo v0.11.x，升级前查阅 `desktop/.agents/skills/mygo-maintenance/SKILL.md` 并用 `go tool mygo migrate-ui .` 预览迁移。`App.Run` 在打包版会重设 `debug.SetCrashOutput`，须在 `App.WhenReady` 中再次调用 `diag.InstallCrashOutput()` 以保持崩溃日志落在数据目录。
   - `Row` 默认垂直居中，撑满高度需显式 `.AlignItems(ui.Stretch)`；`Segmented` 默认撑满整行，按内容宽度需外包 `Row`。
   - 窗口采用 `TitleBarHiddenInset` + `VibrancySidebar`，侧边栏与内容区顶部保留 `DragWindow()` 拖拽区；侧边栏背景保持透明以透出毛玻璃。
   - 强调色为橙色（浅色 `#E45C00` / 深色 `#E56900`），调整需同步 iOS `Assets.xcassets/AccentColor`。
