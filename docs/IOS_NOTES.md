@@ -25,7 +25,7 @@
 - **列表页宽度与底色**：
   - 设置页与记录页均为三栏分页 `SegmentedPagerView`（顶部分段控件放 `.safeAreaInset(edge: .top)`），列表保持单栏，通过 `contentWidthCap(max: 680)` 的 `contentMargins(..., for: .scrollContent)` 收窄内容（窄屏保底 `baseInset = 20`，用 `GeometryReader` 实时量宽），并在页面根视图铺 `.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())`。
 - **概览页与缩略图网格**：
-  - 概览页只放状态与核心操作，不放可改设置；连接徽标仅在非 `.live` 时显示；横幅轮播每 10 秒换图，前台判断使用 `UIApplication.shared.applicationState`（避免在长生命周期 Task 中读到过时的 `scenePhase`）。
+  - 概览页只放状态与核心操作，不放可改设置；连接徽标常驻显示（`.live` 显示 9pt 绿点，其他状态附带状态文字）；横幅轮播每 10 秒换图，前台判断使用 `UIApplication.shared.applicationState`（避免在长生命周期 Task 中读到过时的 `scenePhase`）。
   - 概览的 `WallGrid`（`rows != nil`）使用固定行列 `VStack(HStack)`，不使用 `LazyVGrid`（List 内懒加载格子易错位）；每格由 `Color.clear.aspectRatio(16/10, .fit)` 定尺寸、挂 `.id(w.id)`，且 `WallImage` 异步回写前校验 `loadedKey == targetKey`，防止首次布局列数变化时串图。
   - 概览 `WallGrid` 默认 `minThumb = 96`（`WallGridLayoutLogic`），保证 Duo 外屏竖屏（可用宽 313–322pt）稳定一行 3 张；「全部壁纸」页保持 `minThumb = 120` 与 `LazyVGrid`。
 - **弹层与悬浮样式**：
@@ -63,7 +63,7 @@
 
 ## 5. 小组件（`ios/ShiJingWidget/`）
 
-- 仅做主屏幕尺寸（`StatusWidget` / `PhotoWidget`），通过 `shijing://wall/<文件名>` 深链直达大图预览。
+- `StatusWidget` 支持主屏幕与锁屏三种尺寸，`PhotoWidget` 仅做主屏幕尺寸；两者通过 `shijing://wall/<文件名>` 深链直达大图预览。
 - **渲染内存红线**：背景图下采样解码严格**封顶 1000px**（超过阈值易致小组件渲染进程 OOM，表现为橙色渐变 + 灰色占位块）。
 - **时间线预算与缓存池**：`TimelineMaker` 整体限时 20 秒（避免超时被系统终止）；缓存放小组件 `Caches`（`WidgetCache`），容量与换图间隔由 `WidgetEnergyPolicy` 分级控制，离线时在本地池轮换并按退避周期重试。
 - **着色 / 透明模式**：`showsBackground` 同时检查 `showsWidgetContainerBackground && widgetRenderingMode == .fullColor`；非全彩时在内容层绘制原色壁纸（`widgetAccentedRenderingMode(.fullColor)`）并叠原色 `UIImage` 渐暗遮罩。

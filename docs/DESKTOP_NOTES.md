@@ -33,8 +33,9 @@
   - 窗口采用 `TitleBarHiddenInset` + `VibrancySidebar`，侧边栏与内容区顶部保留 `DragWindow()` 拖拽区；侧边栏背景保持透明以透出毛玻璃。
   - 强调色为橙色（浅色 `#E45C00` / 深色 `#E56900`），调整需同步 iOS `Assets.xcassets/AccentColor`。
 - **禁止 cgo**：`mygo build` 默认 `CGO_ENABLED=0`。ImageIO 解码与直出 JPEG 编码在 `desktop/internal/imagedec` 中通过 `purego` 实现（`SystemDecode` / `SystemEncodeJPEG`），失败时回退 Go 标准编解码。
-- **主线程与自动保存**：
+- **主线程、定时调度与自动保存**：
   - 界面状态仅在主线程修改，后台 goroutine 一律通过 `app.update` 回主线程；日志与进度每 80 ms 合批刷新。
+  - 幻灯片轮播、横幅自动切换与定时换壁纸统一复用 `scheduler.go` 的单事件调度器（空闲时完全阻塞休眠、0 空闲唤醒），避免为周期性界面任务新增独立 `time.Ticker`。
   - 设置项在每帧 `view()` 末尾经 `autosave()` 做 `reflect.DeepEqual` 变更检测后落盘；设置写入统一收口至 `app.applySettings`。
   - 「换上时间」与「上次运行」读取 `ui_state.json`（文件复制会保留原图 mtime，不可用文件 mtime 代替）；图库统计使用 `a.lastGood`。
 - **壁纸列表、横幅轮播与大图预览**：

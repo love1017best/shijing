@@ -12,7 +12,7 @@
 个人壁纸库管理工具「拾景」（bundle id `com.love1017best.shijing`）：从挂载在 NAS 的大型图片库（`/Volumes/Media0`）筛选、随机/平衡采样并同步到本地 `~/Pictures/Wallpapers0`，并支持局域网手机遥控。
 
 - **桌面端（`desktop/`）**：Go + [MyGo](https://mygo.egoist.dev/) 原生 macOS 应用；领域核心在 `desktop/core/`（仅依赖 Go 标准库与 `golang.org/x/image`），GUI（`app.go`）与 CLI（`cmd/wallpaper`）共用 `core.RunPipeline`。
-- **iOS 端（`ios/`）**：SwiftUI（iOS 17+，XcodeGen `project.yml`），含主 App 与主屏幕小组件（`ShiJingWidget`），通过局域网 HTTPS/HTTP2 + SSE 遥控桌面端。
+- **iOS 端（`ios/`）**：SwiftUI（iOS 17+，XcodeGen `project.yml`），含主 App 与小组件（`ShiJingWidget`），通过局域网 HTTPS/HTTP2 + SSE 遥控桌面端。
 
 ## 两个会话并行开发
 
