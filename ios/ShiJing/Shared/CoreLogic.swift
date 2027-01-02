@@ -812,3 +812,19 @@ enum HighResCacheMode: String, CaseIterable, Sendable {
         }
     }
 }
+
+/// 「删除记录」按天分组标题的分类统计文案（与桌面端 `formatDayDeleteCount` 口径一致）。
+enum DeletionDaySummaryLogic {
+    /// 返回单日删除记录的数量摘要：
+    /// 既有筛选删除又有手动删除时显示「N 张（筛选 F、手动 M）」，只有一类时显示「筛选 F 张」或「手动 M 张」。
+    static func countText(filter: Int, manual: Int) -> String {
+        let f = max(0, filter)
+        let m = max(0, manual)
+        switch (f > 0, m > 0) {
+        case (true, true): return "\(f + m) 张（筛选 \(f)、手动 \(m)）"
+        case (true, false): return "筛选 \(f) 张"
+        case (false, true): return "手动 \(m) 张"
+        case (false, false): return "0 张"
+        }
+    }
+}

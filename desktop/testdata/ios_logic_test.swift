@@ -565,6 +565,29 @@ private func testForegroundRecoveryLogic() throws {
     )
 }
 
+private func testDeletionDaySummaryLogic() throws {
+    try expect(
+        DeletionDaySummaryLogic.countText(filter: 2, manual: 1) == "3 张（筛选 2、手动 1）",
+        "两类都有时应显示总数与分类明细"
+    )
+    try expect(
+        DeletionDaySummaryLogic.countText(filter: 5, manual: 0) == "筛选 5 张",
+        "仅有筛选删除时应显示筛选张数"
+    )
+    try expect(
+        DeletionDaySummaryLogic.countText(filter: 0, manual: 3) == "手动 3 张",
+        "仅有手动删除时应显示手动张数"
+    )
+    try expect(
+        DeletionDaySummaryLogic.countText(filter: 0, manual: 0) == "0 张",
+        "两类均为 0 时应显示 0 张"
+    )
+    try expect(
+        DeletionDaySummaryLogic.countText(filter: -1, manual: 2) == "手动 2 张",
+        "负数输入应按 0 处理"
+    )
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -583,6 +606,7 @@ struct IOSLogicTestMain {
             try testWallGridLayoutLogic()
             try testHighResCacheMode()
             try testForegroundRecoveryLogic()
+            try testDeletionDaySummaryLogic()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

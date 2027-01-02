@@ -15,44 +15,68 @@ func TestDeletedPageFilterChipsAndCollapse(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "删除记录")
 	tt.Frame()
-	for _, s := range []string{"a.jpg", "b.jpg", "c.jpg", "共 3 张"} {
+	for _, s := range []string{"a.jpg", "b.jpg", "c.jpg", "共 3 张", "3 张（筛选 2、手动 1）"} {
 		if !tt.HasText(s) {
 			t.Fatalf("删除记录页应显示 %q: %q", s, tt.Texts())
 		}
 	}
 
-	// 只看手动删除
+	// 只看手动删除：当日标题只显示手动删除数量
 	click(t, tt, "手动删除 1 张")
 	tt.Frame()
-	if !f.delManual || f.delFilter || tt.HasText("a.jpg") || !tt.HasText("c.jpg") {
-		t.Errorf("只看手动删除时应只剩 c.jpg: filter=%v manual=%v %q", f.delFilter, f.delManual, tt.Texts())
+	if !f.delManual || f.delFilter || tt.HasText("a.jpg") || !tt.HasText("c.jpg") || !tt.HasText("手动 1 张") {
+		t.Errorf("只看手动删除时应只剩 c.jpg 并显示「手动 1 张」: filter=%v manual=%v %q", f.delFilter, f.delManual, tt.Texts())
 	}
 
-	// 再选上筛选删除：两个都选就是全看
+	// 再选上筛选删除：两个都选就是全看，当日标题恢复分类汇总
 	click(t, tt, "筛选删除 2 张")
 	tt.Frame()
-	if !tt.HasText("a.jpg") || !tt.HasText("c.jpg") {
-		t.Errorf("两个标签都选时应看全部: %q", tt.Texts())
+	if !tt.HasText("a.jpg") || !tt.HasText("c.jpg") || !tt.HasText("3 张（筛选 2、手动 1）") {
+		t.Errorf("两个标签都选时应看全部并显示分类统计: %q", tt.Texts())
+	}
+
+	// 取消手动删除，只看筛选删除：当日标题只显示筛选删除数量
+	click(t, tt, "手动删除 1 张")
+	tt.Frame()
+	if !f.delFilter || f.delManual || tt.HasText("c.jpg") || !tt.HasText("a.jpg") || !tt.HasText("筛选 2 张") {
+		t.Errorf("只看筛选删除时应只剩筛选记录并显示「筛选 2 张」: filter=%v manual=%v %q", f.delFilter, f.delManual, tt.Texts())
 	}
 
 	// 两个都取消也回到全部
-	click(t, tt, "手动删除 1 张")
 	click(t, tt, "筛选删除 2 张")
 	tt.Frame()
-	if f.delFilter || f.delManual || !tt.HasText("a.jpg") {
+	if f.delFilter || f.delManual || !tt.HasText("a.jpg") || !tt.HasText("3 张（筛选 2、手动 1）") {
 		t.Errorf("取消标签后应显示全部: filter=%v manual=%v %q", f.delFilter, f.delManual, tt.Texts())
 	}
 
 	// 点日期标题收起、再点展开
 	day := time.Now().Format("1月2日")
-	click(t, tt, day+"，3 张，点击收起")
+	click(t, tt, day+"，3 张（筛选 2、手动 1），点击收起")
 	tt.Frame()
 	if tt.HasText("a.jpg") || !tt.HasText("点击展开") {
 		t.Errorf("点日期标题应收起当天的记录: %q", tt.Texts())
 	}
-	click(t, tt, day+"，3 张，点击展开")
+	click(t, tt, day+"，3 张（筛选 2、手动 1），点击展开")
 	tt.Frame()
 	if !tt.HasText("a.jpg") || !tt.HasText("点击收起") {
 		t.Errorf("再点一次应该展开: %q", tt.Texts())
+	}
+}
+
+func TestFormatDayDeleteCount(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		filter, manual int
+		want           string
+	}{
+		{2, 1, "3 张（筛选 2、手动 1）"},
+		{5, 0, "筛选 5 张"},
+		{0, 3, "手动 3 张"},
+		{0, 0, "0 张"},
+	}
+	for _, tc := range cases {
+		if got := formatDayDeleteCount(tc.filter, tc.manual); got != tc.want {
+			t.Errorf("formatDayDeleteCount(%d, %d) = %q, want %q", tc.filter, tc.manual, got, tc.want)
+		}
 	}
 }

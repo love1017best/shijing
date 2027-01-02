@@ -255,7 +255,8 @@ struct DeletionsView: View {
 
     struct DayGroup: Identifiable {
         let day: Date
-        let title: String
+        let dayText: String
+        let countText: String
         let items: [Deletion]
         var id: Date { day }
     }
@@ -329,15 +330,26 @@ struct DeletionsView: View {
                                             if open { collapsedDays.insert(g.day) } else { collapsedDays.remove(g.day) }
                                         }
                                     } label: {
-                                        HStack(spacing: 6) {
-                                            Text(g.title)
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(g.dayText)
+                                                    .font(.footnote.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                Text(g.countText)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
                                             Spacer()
                                             Image(systemName: open ? "chevron.down" : "chevron.right")
                                                 .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.secondary)
                                         }
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .textCase(nil)
+                                    .accessibilityLabel("\(g.dayText)，\(g.countText)，\(open ? "点击收起" : "点击展开")")
                                 }
                             }
                             if list.total > list.items.count {
@@ -435,9 +447,15 @@ struct DeletionsView: View {
             if raw.last?.day == day { raw[raw.count - 1].items.append(d) } else { raw.append((day, [d])) }
         }
         dayGroups = raw.map { g in
-            DayGroup(
+            var filterCount = 0
+            var manualCount = 0
+            for item in g.items {
+                if kindsOf(item) == .manual { manualCount += 1 } else { filterCount += 1 }
+            }
+            return DayGroup(
                 day: g.day,
-                title: "\(g.day.formatted(.dateTime.year().month().day().weekday())) · \(g.items.count) 张",
+                dayText: g.day.formatted(.dateTime.year().month().day().weekday()),
+                countText: DeletionDaySummaryLogic.countText(filter: filterCount, manual: manualCount),
                 items: g.items
             )
         }

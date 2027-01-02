@@ -485,4 +485,12 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(LastRunMetricsLogic.folderCoveragePercentText(covered: 300, total: 415), "72%")
         XCTAssertEqual(DashboardView.elapsedText(73), "1 分 13 秒")
     }
+
+    func testDeletionDaySummaryLogic() {
+        XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: 2, manual: 1), "3 张（筛选 2、手动 1）")
+        XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: 5, manual: 0), "筛选 5 张")
+        XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: 0, manual: 3), "手动 3 张")
+        XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: 0, manual: 0), "0 张")
+        XCTAssertEqual(DeletionDaySummaryLogic.countText(filter: -2, manual: 4), "手动 4 张")
+    }
 }

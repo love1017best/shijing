@@ -40,7 +40,7 @@ type deletedListRow struct {
 	kind       deletedRowKind
 	day        string
 	dayLabel   string
-	groupCount int
+	countText  string
 	closed     bool
 	rec        core.DeleteRecord
 	base       string
@@ -50,6 +50,21 @@ type deletedListRow struct {
 	firstInGrp bool
 	lastInGrp  bool
 	footerText string
+}
+
+// formatDayDeleteCount 格式化「删除记录」单日标题中的分类数量明细：
+// 既有筛选删除又有手动删除时显示「N 张（筛选 F、手动 M）」，只有一类时显示「筛选 F 张」或「手动 M 张」。
+func formatDayDeleteCount(byFilter, byManual int) string {
+	switch {
+	case byFilter > 0 && byManual > 0:
+		return fmt.Sprintf("%d 张（筛选 %d、手动 %d）", byFilter+byManual, byFilter, byManual)
+	case byFilter > 0:
+		return fmt.Sprintf("筛选 %d 张", byFilter)
+	case byManual > 0:
+		return fmt.Sprintf("手动 %d 张", byManual)
+	default:
+		return "0 张"
+	}
 }
 
 // deletedViewCache 缓存删除记录页的分类统计与扁平化行视图，避免每帧重复统计、按天分组和格式化路径。
@@ -103,13 +118,14 @@ func (a *app) deletedViewRows(recs []core.DeleteRecord) *deletedViewCache {
 			end++
 		}
 		grp := shown[start:end]
+		grpFilter, grpManual := core.CountDeletions(grp)
 		closed := a.delClosed[day]
 		rows = append(rows, deletedListRow{
-			kind:       delRowHeader,
-			day:        day,
-			dayLabel:   formatDayHeading(grp[0].At, now),
-			groupCount: len(grp),
-			closed:     closed,
+			kind:      delRowHeader,
+			day:       day,
+			dayLabel:  formatDayHeading(grp[0].At, now),
+			countText: formatDayDeleteCount(grpFilter, grpManual),
+			closed:    closed,
 		})
 		if !closed {
 			for i, r := range grp {
@@ -211,10 +227,10 @@ func (a *app) deletedPage(c *ui.Context) {
 			c.Key("day:" + it.day)
 			head := ui.ToggleBase(c, &closed).Row().Gap(8).AlignItems(ui.Center).
 				Padding(topPad, 4, 8, 4).Cursor(ui.CursorPointer).
-				Label(fmt.Sprintf("%s，%d 张，%s", it.dayLabel, it.groupCount, state))
+				Label(fmt.Sprintf("%s，%s，%s", it.dayLabel, it.countText, state))
 			head.Children(func() {
 				ui.Text(c, it.dayLabel).FontSize(13).Bold()
-				ui.Text(c, fmt.Sprintf("%d 张", it.groupCount)).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, it.countText).FontSize(12).TextColor(t.TextMuted)
 				ui.Spacer(c)
 				icon := iconChevronDown
 				if closed {
