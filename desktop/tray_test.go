@@ -31,7 +31,7 @@ func TestTrayStatusRunAndMounts(t *testing.T) {
 	f.mounts["/Volumes/A"] = mountOK
 	f.mounts["/Volumes/B"] = mountMissing
 	f.last = &runResult{
-		at:  time.Date(2026, 11, 14, 8, 12, 0, 0, time.Local),
+		at:  time.Date(time.Now().Year(), 11, 14, 8, 12, 0, 0, time.Local),
 		sum: core.Summary{Copy: core.CopyResult{Copied: 400}},
 	}
 	lines := f.trayStatus()
